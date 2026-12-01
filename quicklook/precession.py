@@ -324,6 +324,12 @@ def transit_model(batman, time, cadence: float, period: float, t0: float, ld) ->
 
 @dataclass(frozen=True)
 class _TimingGroup:
+    """Points of one sector that share a mid-time parameter ``theta[index]``.
+
+    ``frozen`` only fixes the field bindings: ``_light_curve`` updates
+    ``params`` in place on every evaluation, as batman expects.
+    """
+
     index: int
     seed_offset: float
     epochs: np.ndarray
@@ -408,6 +414,11 @@ def a_rs_from_star(
     return float(a_rs), float(a_rs * max(rel, 1e-3))
 
 
+def _dt0_bound(duration: float) -> float:
+    """Half-width of the allowed mid-time shift around its starting value."""
+    return max(0.5 * duration, MIN_DT0_BOUND)
+
+
 def _initial_guess(sectors, period, t0, duration, b0) -> tuple:
     x0, lo, hi = [], [], []
     depths = []
@@ -421,7 +432,7 @@ def _initial_guess(sectors, period, t0, duration, b0) -> tuple:
         depth = 1 - np.median(s.flux[intr]) / base if np.any(intr) else 1e-3
         depths.append(max(depth, 1e-5))
         x0 += [0.0, np.sqrt(depths[-1]), b0, base]
-        dt0_bound = max(0.5 * duration, MIN_DT0_BOUND)
+        dt0_bound = _dt0_bound(duration)
         lo += [-dt0_bound, 1e-3, 0.0, 0.5]
         hi += [dt0_bound, 0.9, 1.5, 1.5]
     k = np.sqrt(np.median(depths))
@@ -431,13 +442,16 @@ def _initial_guess(sectors, period, t0, duration, b0) -> tuple:
 
 
 def _best_fit(sectors, models, period, t0, duration, a_rs_prior=None):
+    # Per-epoch centers beyond each sector's dt0 slot (see _make_models). Their
+    # models are already shifted by the first-pass offset, so they start at 0.
+    n_extra = sum(len(groups) - 1 for groups in models)
+    dt0_bound = _dt0_bound(duration)
     best = None
     for b0 in B_STARTS:
         x0, lo, hi = _initial_guess(sectors, period, t0, duration, b0)
-        n_extra = sum(len(groups) - 1 for groups in models)
         x0 = np.r_[x0, np.zeros(n_extra)]
-        lo = np.r_[lo, np.full(n_extra, lo[1])]
-        hi = np.r_[hi, np.full(n_extra, hi[1])]
+        lo = np.r_[lo, np.full(n_extra, -dt0_bound)]
+        hi = np.r_[hi, np.full(n_extra, dt0_bound)]
         if a_rs_prior is not None:
             x0[0] = a_rs_prior[0]
         x0 = np.clip(x0, lo + 1e-9, hi - 1e-9)

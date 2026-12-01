@@ -172,6 +172,9 @@ def plot_sector_folds(
     a changing ``b`` shows up as a changing transit shape rather than a shift.
     The last panel overlays every sector's model (coloured by time) to compare them.
     """
+    # Windows are centred on the fitted offsets. The fit chose its windows from
+    # the first-pass times (untimed events at zero), so a few edge points can
+    # differ between the plot and the fit; the shape and centring are the same.
     offsets = {fit.sector: dict(fit.epoch_offsets) for fit in result.sector_fits}
     sectors = {}
     time, flux = np.asarray(time), np.asarray(flux)
