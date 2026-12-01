@@ -91,6 +91,7 @@ class SectorData:
     cadence: float
     n_transits: int
     t_mid: float  # median time of in-transit points
+    timing_offsets: tuple = ()  # (epoch, first-pass O-C in days)
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,7 @@ class SectorTransitFit:
     dt0_err: float
     corr_b_rp: float
     baseline: float = 1.0  # multiplicative out-of-transit flux level
+    epoch_offsets: tuple = ()  # (epoch, fitted O-C) for timing-aware sector folds
 
 
 @dataclass(frozen=True)
@@ -217,6 +219,7 @@ def extract_sector_transits(
     t0: float,
     duration: float,
     half_window: float = HALF_WINDOW_DURATIONS,
+    timing_offsets=None,
 ) -> tuple:
     """Split a stitched light curve into per-sector transit windows.
 
@@ -229,6 +232,10 @@ def extract_sector_transits(
     err = np.full_like(flux, np.nan) if flux_err is None else np.asarray(flux_err, dtype=float)
     phase = _phase(time, period, t0)
     half = min(max(half_window * duration, MIN_HALF_WINDOW), 0.25 * period)
+    epochs_all = np.rint((time - t0) / period)
+    offsets = timing_offsets or {}
+    for epoch, offset in offsets.items():
+        phase[epochs_all == epoch] -= offset
     near = np.abs(phase) < half
     in_transit = np.abs(phase) < 0.5 * duration
     finite = np.isfinite(time) & np.isfinite(flux)
@@ -252,6 +259,11 @@ def extract_sector_transits(
         out.append(
             SectorData(
                 span=span,
+                timing_offsets=tuple(
+                    (int(epoch), offsets[epoch])
+                    for epoch in np.unique(epochs_all[sel & near])
+                    if epoch in offsets
+                ),
                 time=t,
                 flux=f,
                 flux_err=e,
@@ -301,8 +313,49 @@ def transit_model(batman, time, cadence: float, period: float, t0: float, ld) ->
     return params, batman.TransitModel(params, time, **kwargs)
 
 
+@dataclass(frozen=True)
+class _TimingGroup:
+    index: int
+    seed_offset: float
+    epochs: np.ndarray
+    flux: np.ndarray
+    flux_err: np.ndarray
+    params: Any
+    model: Any
+
+
 def _make_models(sectors, period: float, t0: float, ld, batman) -> list:
-    return [transit_model(batman, s.time, s.cadence, period, t0, ld) for s in sectors]
+    # One timing group occupies the original sector dt0 slot. Additional
+    # independent centers follow all the sector blocks in the parameter vector.
+    next_index = 1 + 4 * len(sectors)
+    models = []
+    for k, sector in enumerate(sectors):
+        epochs = np.rint((sector.time - t0) / period).astype(int)
+        seeds = dict(sector.timing_offsets)
+        untimed = ~np.isin(epochs, list(seeds))
+        groups = [(untimed, 0.0)] if np.any(untimed) else []
+        groups.extend((epochs == epoch, seed) for epoch, seed in seeds.items())
+        sector_models = []
+        for j, (mask, offset) in enumerate(groups):
+            index = next_index if j else 1 + 4 * k
+            if j:
+                next_index += 1
+            params, model = transit_model(
+                batman, sector.time[mask] - offset, sector.cadence, period, t0, ld
+            )
+            sector_models.append(
+                _TimingGroup(
+                    index,
+                    offset,
+                    np.unique(epochs[mask]),
+                    sector.flux[mask],
+                    sector.flux_err[mask],
+                    params,
+                    model,
+                )
+            )
+        models.append(sector_models)
+    return models
 
 
 def _light_curve(params, model, t0, a_rs, dt0, rp, b) -> np.ndarray:
@@ -311,13 +364,14 @@ def _light_curve(params, model, t0, a_rs, dt0, rp, b) -> np.ndarray:
     return model.light_curve(params)
 
 
-def _residuals(theta, sectors, models, t0, a_rs_prior=None) -> np.ndarray:
+def _residuals(theta, models, t0, a_rs_prior=None) -> np.ndarray:
     a_rs = theta[0]
     chunks = []
-    for k, (s, (params, model)) in enumerate(zip(sectors, models)):
-        dt0, rp, b, c0 = theta[1 + 4 * k : 5 + 4 * k]
-        lc = c0 * _light_curve(params, model, t0, a_rs, dt0, rp, b)
-        chunks.append((s.flux - lc) / s.flux_err)
+    for k, groups in enumerate(models):
+        rp, b, c0 = theta[2 + 4 * k : 5 + 4 * k]
+        for group in groups:
+            lc = c0 * _light_curve(group.params, group.model, t0, a_rs, theta[group.index], rp, b)
+            chunks.append((group.flux - lc) / group.flux_err)
     if a_rs_prior is not None:
         chunks.append(np.array([(a_rs - a_rs_prior[0]) / a_rs_prior[1]]))
     return np.concatenate(chunks)
@@ -349,7 +403,11 @@ def _initial_guess(sectors, period, t0, duration, b0) -> tuple:
     x0, lo, hi = [], [], []
     depths = []
     for s in sectors:
-        intr = np.abs(_phase(s.time, period, t0)) < 0.25 * duration
+        phase = _phase(s.time, period, t0)
+        epochs = np.rint((s.time - t0) / period)
+        for epoch, offset in s.timing_offsets:
+            phase[epochs == epoch] -= offset
+        intr = np.abs(phase) < 0.25 * duration
         base = np.median(s.flux[~intr]) if np.any(~intr) else 1.0
         depth = 1 - np.median(s.flux[intr]) / base if np.any(intr) else 1e-3
         depths.append(max(depth, 1e-5))
@@ -367,6 +425,10 @@ def _best_fit(sectors, models, period, t0, duration, a_rs_prior=None):
     best = None
     for b0 in B_STARTS:
         x0, lo, hi = _initial_guess(sectors, period, t0, duration, b0)
+        n_extra = sum(len(groups) - 1 for groups in models)
+        x0 = np.r_[x0, np.zeros(n_extra)]
+        lo = np.r_[lo, np.full(n_extra, lo[1])]
+        hi = np.r_[hi, np.full(n_extra, hi[1])]
         if a_rs_prior is not None:
             x0[0] = a_rs_prior[0]
         x0 = np.clip(x0, lo + 1e-9, hi - 1e-9)
@@ -374,7 +436,7 @@ def _best_fit(sectors, models, period, t0, duration, a_rs_prior=None):
             _residuals,
             x0,
             bounds=(lo, hi),
-            args=(sectors, models, t0, a_rs_prior),
+            args=(models, t0, a_rs_prior),
             x_scale="jac",
         )
         if best is None or res.cost < best.cost:
@@ -425,14 +487,29 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
     cov = covariance(res)
     err = np.sqrt(np.clip(np.diag(cov), 0, None))
     rng = np.random.default_rng(seed)
-    draws = rng.multivariate_normal(res.x, cov, N_DRAWS, check_valid="ignore")
+    n_shape = 1 + 4 * len(sectors)
+    draws = rng.multivariate_normal(
+        res.x[:n_shape], cov[:n_shape, :n_shape], N_DRAWS, check_valid="ignore"
+    )
     a_draws = draws[:, 0]
     fits = []
-    for k, (s, (params, _model)) in enumerate(zip(sectors, models)):
+    for k, (s, groups) in enumerate(zip(sectors, models)):
         i_dt0, i_rp, i_b = 1 + 4 * k, 2 + 4 * k, 3 + 4 * k
         a_rs, dt0, rp, b = res.x[0], res.x[i_dt0], res.x[i_rp], res.x[i_b]
         denom = err[i_b] * err[i_rp]
         corr = float(cov[i_b, i_rp] / denom) if denom > 0 else np.nan
+        params = groups[0].params
+        epoch_offsets = []
+        dt0_err = err[i_dt0]
+        if s.timing_offsets:
+            indices = [g.index for g in groups]
+            counts = [len(g.epochs) for g in groups]
+            for group in groups:
+                offset = group.seed_offset + res.x[group.index]
+                epoch_offsets.extend((e, offset) for e in group.epochs)
+            weights = np.asarray(counts) / sum(counts)
+            dt0 = np.mean([offset for _, offset in epoch_offsets])
+            dt0_err = np.sqrt(max(0, weights @ cov[np.ix_(indices, indices)] @ weights))
         params.u = list(limb_darkening)
         fine = np.linspace(-0.01, 0.01, 21) + t0 + dt0
         dense = batman.TransitModel(params, fine)
@@ -457,12 +534,13 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
                     transit_duration(period, a_draws, draws[:, i_rp], np.abs(draws[:, i_b]))
                 ),
                 dt0=float(dt0),
-                dt0_err=float(err[i_dt0]),
+                dt0_err=float(dt0_err),
+                epoch_offsets=tuple(epoch_offsets),
                 corr_b_rp=corr,
                 baseline=float(res.x[i_b + 1]),
             )
         )
-    return tuple(fits), float(res.x[0]), float(err[0]), cov[3::4, 3::4]
+    return tuple(fits), float(res.x[0]), float(err[0]), cov[3:n_shape:4, 3:n_shape:4]
 
 
 # --- trend models -------------------------------------------------------------
@@ -689,6 +767,7 @@ def search_precession(
     min_baseline_yr: float = MIN_BASELINE_YR,
     a_rs_prior: Optional[tuple] = None,
     seed: int = 0,
+    timing_offsets=None,
 ) -> PrecessionResult:
     """Top-level search on a stitched, flattened light curve with sector spans.
 
@@ -696,7 +775,9 @@ def search_precession(
     known: at moderate ``b`` a free ``a/Rs`` lets every sector's ``b`` slide
     together and biases ``db/dt``.
     """
-    sectors = extract_sector_transits(time, flux, flux_err, spans, period, t0, duration)
+    sectors = extract_sector_transits(
+        time, flux, flux_err, spans, period, t0, duration, timing_offsets=timing_offsets
+    )
     if len(sectors) < MIN_SECTORS:
         return PrecessionResult(
             sector_fits=(),

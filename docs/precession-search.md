@@ -33,6 +33,21 @@ periodic TLS signal (SDE >= 7, >= 3 transits) or a `--custom-ephem`.
 SIMBAD lists the target as an eclipsing binary, else `planet`). The GUI has
 the same choice next to the **Precession search** checkbox.
 
+For a planet with suspected timing variations, enable `--ttv-search --precession-search`
+in the same multi-sector run. The first pass locates individual transits. The
+shape fit centers its windows on those measurements and refits each measured
+midtime alongside the sector geometry. This accounts for timing uncertainty in
+the comparison of constant and drifting impact parameter. Both passes use the
+same photometry, so the first-pass times serve only as starting points.
+
+Untimed events share a sector offset. If the first pass yields no usable times
+for the selected ephemeris, the usual per-sector fit runs. A significant TTV
+detection is optional. The original TTV O–C series stays available. For sectors
+with usable timings, the HDF5 arrays `precession_timing_sector`,
+`precession_timing_epoch`, and `precession_timing_offset` give the final offset
+in days for each covered epoch, including shared offsets for untimed events.
+In those sectors `precession_dt0` is the mean offset across covered epochs.
+
 ## Method
 
 1. **Sector windows.** Sector time ranges and the SPOC `CROWDSAP`/`FLFRCSAP`

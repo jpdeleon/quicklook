@@ -235,3 +235,36 @@ def test_gui_summary_extracts_precession_fields():
     assert fields["prec_candidate"] is True
     assert fields["prec_db_dt"] == pytest.approx(ql.precession_result.db_dt)
     assert fields["prec_sigma"] > 3
+
+
+@pytest.mark.parametrize("drift", [0.0, 0.04])
+def test_two_pass_recovers_geometry_within_sector_ttvs(drift):
+    ql = _ql(db_dt=drift)
+    time = ql.flat_lc.time.value
+    epochs = np.rint((time - T0) / PERIOD)
+    # Alternating early/late transits smear a periodic fold. Vary the amplitude
+    # by sector so the amount of smearing also changes over the baseline.
+    offsets = (-1.0) ** epochs * (0.009 + 0.010 * time / time.max())
+    ql.flat_lc = LightCurve(time=time + offsets, flux=ql.flat_lc.flux, flux_err=ql.flat_lc.flux_err)
+    ql.ttv_search = True
+    ql.run_ttv_search()
+    oc = ql.tls_results["ttv_oc"].copy()
+    result = ql.run_precession_search()
+    assert result.is_candidate == bool(drift)
+    assert result.db_dt == pytest.approx(drift, abs=3 * result.db_dt_err)
+    np.testing.assert_array_equal(ql.tls_results["ttv_oc"], oc)
+    fitted = dict(
+        zip(ql.tls_results["precession_timing_epoch"], ql.tls_results["precession_timing_offset"])
+    )
+    for tt in ql.ttv_times:
+        assert fitted[tt.epoch] == pytest.approx(np.median(offsets[epochs == tt.epoch]), abs=0.003)
+    assert len(ql.ttv_times) > 20
+
+
+def test_precession_discards_timings_from_another_ephemeris():
+    ql = _ql()
+    ql.ttv_search = True
+    ql.ttv_source = "tls"
+    ql._ttv_input_ephem = (PERIOD * 2, T0, _duration())
+    ql.ttv_times = (SimpleNamespace(epoch=1, tc=T0 + PERIOD + 0.01, tc_err=0.001),)
+    assert all(not f.epoch_offsets for f in ql.run_precession_search().sector_fits)

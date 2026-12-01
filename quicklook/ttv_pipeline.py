@@ -75,6 +75,7 @@ class TTVMixin:
     ttv_period_match: Optional[bool] = None  # None: no catalogue period to compare
     ttv_rotation_alias: Optional[bool] = None  # None: no rotation period
     ttv_cycle_solutions: list = []
+    _ttv_input_ephem: Optional[tuple] = None
     _ttv_lc: Optional[tuple] = None  # (time, flux) the times were fitted on
     ttv_local: Optional[LocalTTVResult] = None
     ttv_injections: int = 10
@@ -156,6 +157,7 @@ class TTVMixin:
 
     def _fit_and_store(self, time, flux, period, t0, duration, source):
         period, t0, duration = float(period), float(t0), float(duration)
+        self._ttv_input_ephem = (period, t0, duration)
         self.ttv_delta = default_delta(period, duration)
         times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)
         # White-noise errors understate the O-C scatter of active stars.
