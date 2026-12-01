@@ -50,6 +50,8 @@ with usable timings, the HDF5 arrays `precession_timing_sector`,
 `precession_timing_epoch`, and `precession_timing_offset` give the final offset
 in days for each covered epoch, including shared offsets for untimed events.
 In those sectors `precession_dt0` is the mean offset across covered epochs.
+The planet branch always writes the three arrays; they are empty when no sector
+had usable timings.
 
 ## Method
 
