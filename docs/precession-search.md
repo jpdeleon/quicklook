@@ -40,7 +40,10 @@ midtime alongside the sector geometry. This accounts for timing uncertainty in
 the comparison of constant and drifting impact parameter. Both passes use the
 same photometry, so the first-pass times serve only as starting points.
 
-Untimed events share a sector offset. If the first pass yields no usable times
+Untimed events share a sector offset, as do timed transits with fewer than five
+in-transit cadences. In a sector with timed transits, baseline around a transit
+that falls in a gap or past the sector edge is left out, since it cannot
+constrain a mid-time. If the first pass yields no usable times
 for the selected ephemeris, the usual per-sector fit runs. A significant TTV
 detection is optional. The original TTV O–C series stays available. For sectors
 with usable timings, the HDF5 arrays `precession_timing_sector`,

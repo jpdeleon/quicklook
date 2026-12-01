@@ -445,3 +445,134 @@ def test_plot_precession_with_every_b_uncertain_says_so():
     assert not any(ax.containers for ax in fig.axes)
     assert any("S10, S11, S12" in t.get_text() for ax in fig.axes for t in ax.texts)
     pl.close(fig)
+
+
+# --- per-transit timing (#72) -----------------------------------------------------
+
+TTV_AMP = 0.03  # days; transits alternate early and late by ~0.7 h
+LIMB_DARKENING = (0.35, 0.25)
+
+
+def _ttv_stitched(db_dt=0.0, amp=TTV_AMP):
+    """Stitched sectors whose transits alternate early/late, plus the true offsets."""
+    time, flux, err, spans = _stitched(db_dt)
+    epochs = np.rint((time - T0) / PERIOD).astype(int)
+    shifted = time + amp * (-1.0) ** epochs
+    order = np.argsort(shifted)
+    shifted, flux, err, epochs = shifted[order], flux[order], err[order], epochs[order]
+    new_spans = []
+    for span in spans:
+        sel = (time[order] >= span.tmin) & (time[order] <= span.tmax)
+        new_spans.append(
+            SectorSpan(sector=span.sector, tmin=shifted[sel].min(), tmax=shifted[sel].max())
+        )
+    true = {int(e): amp * (-1.0) ** e for e in np.unique(epochs)}
+    return shifted, flux, err, new_spans, true
+
+
+def _epochs(t):
+    return np.rint((t - T0) / PERIOD).astype(int)
+
+
+def test_extract_sector_transits_centres_windows_on_timing_offsets():
+    time, flux, err, spans, true = _ttv_stitched()
+    plain = extract_sector_transits(time, flux, err, spans, PERIOD, T0, _duration())
+    timed = extract_sector_transits(
+        time, flux, err, spans, PERIOD, T0, _duration(), timing_offsets=true
+    )
+
+    assert all(s.timing_offsets == () for s in plain)
+    for s in timed:
+        epochs = _epochs(s.time)
+        mids = T0 + epochs * PERIOD + np.array([true[e] for e in epochs])
+        e_in, n_in = np.unique(
+            epochs[np.abs(s.time - mids) < 0.5 * _duration()], return_counts=True
+        )
+        in_transit = {int(e) for e, n in zip(e_in, n_in) if n >= 5}
+        # Only the sector's own transits are recorded, each with its offset.
+        assert dict(s.timing_offsets) == {e: true[e] for e in in_transit}
+        # Baseline from an uncovered transit is dropped in a timed sector.
+        assert set(epochs) <= {int(e) for e in e_in}
+        for epoch, offset in s.timing_offsets:
+            t = s.time[epochs == epoch]
+            mid = 0.5 * (t.min() + t.max())
+            assert mid == pytest.approx(T0 + epoch * PERIOD + offset, abs=2 * CADENCE)
+
+
+def test_make_models_layout_for_fully_and_partly_timed_sectors():
+    from quicklook.precession import _make_models
+
+    time, flux, err, spans, true = _ttv_stitched()
+    plain = extract_sector_transits(time, flux, err, spans, PERIOD, T0, _duration())
+    full_epochs = sorted(set(_epochs(plain[0].time)))
+    part_epoch = int(_epochs(plain[1].time[:1])[0])
+    offsets = {**{e: true[e] for e in full_epochs}, part_epoch: true[part_epoch]}
+    sectors = extract_sector_transits(
+        time, flux, err, spans, PERIOD, T0, _duration(), timing_offsets=offsets
+    )
+
+    models = _make_models(sectors, PERIOD, T0, LIMB_DARKENING, batman)
+
+    n_shape = 1 + 4 * len(sectors)
+    n_full = len(full_epochs)
+    full, part = models[0], models[1]
+    # Fully timed: the first epoch takes the sector dt0 slot, the rest follow
+    # every sector block in order.
+    assert [g.index for g in full] == [1, *range(n_shape, n_shape + n_full - 1)]
+    assert [list(g.epochs) for g in full] == [[e] for e in full_epochs]
+    assert [g.seed_offset for g in full] == [true[e] for e in full_epochs]
+    # Partly timed: untimed events keep the dt0 slot with no seed shift.
+    assert part[0].index == 5 and part[0].seed_offset == 0.0
+    assert part_epoch not in part[0].epochs
+    assert part[1].index == n_shape + n_full - 1
+    assert list(part[1].epochs) == [part_epoch]
+    # Untimed sectors are unchanged: a single group in their own dt0 slot.
+    assert [[g.index for g in groups] for groups in models[2:]] == [[9], [13]]
+    for s, groups in zip(sectors, models):
+        assert sum(g.flux.size for g in groups) == s.flux.size
+
+
+def test_search_with_timed_transits_matches_the_fit_without_ttvs():
+    prior = (A_RS, 0.1)
+    clean = search_precession(*_stitched(0.0), PERIOD, T0, _duration(), a_rs_prior=prior)
+    time, flux, err, spans, true = _ttv_stitched()
+    rng = np.random.default_rng(1)
+    seeds = {e: o + rng.normal(0, 0.003) for e, o in true.items()}
+
+    result = search_precession(
+        time, flux, err, spans, PERIOD, T0, _duration(), a_rs_prior=prior, timing_offsets=seeds
+    )
+
+    assert not result.is_candidate
+    for fit, ref in zip(result.sector_fits, clean.sector_fits):
+        assert len(fit.epoch_offsets) == fit.n_transits
+        fitted = np.array([o for _, o in fit.epoch_offsets])
+        expected = np.array([true[e] for e, _ in fit.epoch_offsets])
+        np.testing.assert_allclose(fitted, expected, atol=0.002)
+        assert fit.dt0 == pytest.approx(fitted.mean())
+        assert 0 < fit.dt0_err < 0.001
+        # Same noise realisation as the clean light curve: the per-transit
+        # centers should remove the timing smear and leave b where it was.
+        assert fit.b == pytest.approx(ref.b, abs=ref.b_err)
+
+
+def test_sector_fold_aligns_individually_timed_transits():
+    import matplotlib.pyplot as pl
+
+    from quicklook.plot_precession import plot_sector_folds
+
+    time, flux, err, spans, true = _ttv_stitched()
+    data = (time, flux, err, spans, PERIOD, T0, _duration())
+    result = search_precession(*data, timing_offsets=true)
+
+    fig = plot_sector_folds(result, *data)
+
+    for ax, fit in zip(fig.axes, result.sector_fits):
+        ph, norm = ax.lines[0].get_xdata(), ax.lines[0].get_ydata()
+        deep = norm < 1 - 0.7 * fit.model_depth
+        # Aligned, the deep points fill the transit floor (about +/-0.5 h,
+        # std ~0.3 h). Unshifted, the alternating transits would split into
+        # two clumps at about +/-0.7 h (std ~0.8 h).
+        assert abs(np.median(ph[deep])) < 0.1
+        assert np.std(ph[deep]) < 0.5
+    pl.close(fig)

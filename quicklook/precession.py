@@ -256,14 +256,23 @@ def extract_sector_transits(
             e = np.where(valid_err, e, scatter)
         intr = sel & in_transit
         epochs = np.round((time[intr] - t0) / period)
+        covered, n_in = np.unique(epochs, return_counts=True)
+        # A separate center needs in-transit data; an epoch with only a few
+        # in-transit points joins the sector's shared offset instead.
+        timing = tuple(
+            (int(epoch), offsets[epoch])
+            for epoch, n in zip(covered, n_in)
+            if epoch in offsets and n >= MIN_IN_TRANSIT_POINTS
+        )
+        if timing:
+            # Baseline from an uncovered transit (a sector edge or gap) would
+            # leave the shared offset with nothing to constrain it.
+            keep = np.isin(epochs_all[sel & near], covered)
+            t, f, e = t[keep], f[keep], e[keep]
         out.append(
             SectorData(
                 span=span,
-                timing_offsets=tuple(
-                    (int(epoch), offsets[epoch])
-                    for epoch in np.unique(epochs_all[sel & near])
-                    if epoch in offsets
-                ),
+                timing_offsets=timing,
                 time=t,
                 flux=f,
                 flux_err=e,
