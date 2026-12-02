@@ -65,8 +65,11 @@ connects it to the pipeline:
    are the loaded TFOP/custom ephemeris and every ExoFOP planet entry, ignoring
    TFOP's 0.1 d placeholders. It also requires that the timed period is not
    within 3% of 1, 2, 3, 1/2 or 1/3 times the rotation period (`Prot_gls`, else
-   `Prot_ls`). The summary panel and O−C title say "rejected (vetting)" when a
-   raw detection fails these checks.
+   `Prot_ls`). Finally the median per-transit S/N of the timed transits must be
+   at least 10 (`TTV_DETECTION_SNR_MIN`): fits to shallower transits wander, and
+   their quoted timing errors fall 4-10 times short of the scatter. The summary
+   panel and O−C title say "rejected (vetting)" when a raw detection fails these
+   checks.
 5. **Masking at fitted times.** The iterative re-search (`--iterative`)
    removes the primary's transits at their fitted times. Epochs without a fit
    keep the linear-ephemeris mask.
@@ -121,13 +124,16 @@ nothing to time. With `--ttv-search`, QuickLook therefore also times the
 transits on the **raw** (normalised) flux (`quicklook/ttv_local.py`):
 
 - Each transit is fitted with a trapezoid plus its own cubic baseline over
-  ±0.3 d. The baseline is projected out of each window, which equals the joint
-  least-squares fit.
+  ±0.3 d (±1.2 transit durations for transits longer than 6 h). The baseline is
+  projected out of each window, which equals the joint least-squares fit.
 - The ephemeris is the timed one (custom, TLS or chain) when at least 3
   transits were fitted. Otherwise it is the TOI ephemeris or `--custom-ephem` (skipped with
   `--mask-ephem`, which cuts those transits out).
 - A grid over (duration, common offset) of all transits stacked checks the
-  ephemeris and sets the duration.
+  ephemeris and sets the duration. The grid runs from 0.75 to 6 h and extends
+  (to at most 16 h or P/4) to twice the duration estimate, and while its best
+  duration sits on the last row, so transits of 8-9 h are not forced to fit a
+  shorter box.
 - Visits are blocks of data separated by more than 5 d (usually sectors).
   Each visit gets one mean offset, and each transit its own, scanned over
   ±6 h (capped at P/4).
@@ -189,11 +195,12 @@ These fields are added to `*_tls.h5`:
 |-------|-------------|
 | `ttv_search` | `True` |
 | `ttv_source` | `tls`, `chain`, or empty if nothing was timed |
-| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias) |
+| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias, median per-transit S/N ≥ 10) |
 | `ttv_detected_raw` | TTVs significant by both p-values, before vetting |
 | `ttv_beta` | Red-noise factor applied to every `ttv_tc_errs` (≥ 1) |
 | `ttv_period_match` | Timed period within 1% of a catalogue period (`None` if none is known) |
 | `ttv_rotation_alias` | Timed period aliases the rotation period (`None` if unknown) |
+| `ttv_snr_median`, `ttv_low_snr` | Median per-transit S/N of the timed transits, and whether it is below 10 (`None` if nothing was timed) |
 | `ttv_amplitude`, `ttv_rms` | Half the O−C peak-to-peak and the O−C RMS (days) |
 | `ttv_pvalue`, `ttv_pvalue_robust` | χ² p-value of a linear ephemeris, and the same without the worst transit |
 | `n_ttv_transits` | Number of fitted transits |
