@@ -44,7 +44,7 @@ from quicklook.utils import (
     TESS_pix_scale,
 )
 from quicklook.gls import Gls
-from quicklook.gls_prep import bin_for_gls, capped_oversampling
+from quicklook.gls_cost import limit_gls_cost
 from quicklook.plot import (
     _get_frac_depth,
     use_style,
@@ -249,7 +249,8 @@ def _adaptive_multiplier(lc):
 
     cap = np.ptp(t) / LOCOR_MIN_CYCLES
     try:
-        period = _gls_period(Gls(np.array([t, y, e]), Pbeg=0.1, Pend=cap, verbose=False))
+        data, ofac = limit_gls_cost(np.array([t, y, e]), 0.1, cap)
+        period = _gls_period(Gls(data, Pbeg=0.1, Pend=cap, ofac=ofac, verbose=False))
     except Exception as exc:  # Same GLS fallback policy as automatic LOCoR.
         return 5.0, f"unusable GLS estimate ({exc})"
     if period >= LOCOR_CAP_EDGE_FRAC * cap:
@@ -1907,9 +1908,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
 
         The search spans ``Prot_search_limits``, not the TLS ``Porb_min``..
         ``Porb_max``, so ``--period-limits`` does not bias the rotation period.
-        ``period_max`` caps the search. The light curve is binned to 30 min and
-        the frequency grid capped (``quicklook.gls_prep``) so that stitched
-        multi-year light curves take seconds, not hours.
+        ``period_max`` caps the search. Long searches use adaptive binning and a reduced frequency grid.
         """
         masked_lc = self.raw_lc[~self.tmask]
         if len(masked_lc) < MIN_GLS_POINTS:
@@ -1921,14 +1920,16 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             masked_lc = self.raw_lc
         # PATHOS light curves carry no usable flux errors.
         err = None if self.pipeline == "pathos" else masked_lc.flux_err.value
-        time, flux, err = bin_for_gls(masked_lc.time.value, masked_lc.flux.value, err)
-        data = [time, flux] if err is None else [time, flux, err]
+        rows = [masked_lc.time.value, masked_lc.flux.value]
+        if err is not None:
+            rows.append(err)
+        data = np.asarray(rows, dtype=float)
         if self.verbose:
             msg = "Estimating rotation period using Generalized Lomb-Scargle (GLS) periodogram..."
             logger.info(msg)
         pbeg, pmax = self.Prot_search_limits
         pend = pmax if period_max is None else min(pmax, period_max)
-        ofac = capped_oversampling(pbeg, pend, float(np.ptp(time)) if time.size else 0.0)
+        data, ofac = limit_gls_cost(data, pbeg, pend)
         return Gls(data, Pbeg=pbeg, Pend=pend, ofac=ofac, verbose=self.verbose)
 
     def flatten_raw_lc(self):

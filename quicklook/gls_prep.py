@@ -27,9 +27,9 @@ GLS_DEFAULT_OFAC = 10.0
 def bin_for_gls(time, flux, flux_err=None, width: float = GLS_BIN_DAYS):
     """Average ``(time, flux[, flux_err])`` into bins of ``width`` days.
 
-    Non-finite points are dropped first. Returns new arrays; the error of a
-    bin is the quadrature sum of its errors over the count (``None`` stays
-    ``None``). Light curves whose median cadence is already at least half the
+    Finite measurements with positive errors are inverse-variance weighted.
+    The bin error is the inverse square root of the total weight (``None`` stays
+    ``None``). Light curves whose median cadence is already at least the
     bin width are returned (finite points only) without binning.
     """
     time = np.asarray(time, dtype=float)
@@ -37,7 +37,11 @@ def bin_for_gls(time, flux, flux_err=None, width: float = GLS_BIN_DAYS):
     err = None if flux_err is None else np.asarray(flux_err, dtype=float)
     good = np.isfinite(time) & np.isfinite(flux)
     if err is not None:
-        good &= np.isfinite(err)
+        valid_error = np.isfinite(err) & (err > 0)
+        if np.any(good & valid_error):
+            good &= valid_error
+        else:
+            err = None
     time, flux = time[good], flux[good]
     err = None if err is None else err[good]
     if time.size < 2:
@@ -45,16 +49,21 @@ def bin_for_gls(time, flux, flux_err=None, width: float = GLS_BIN_DAYS):
     order = np.argsort(time)
     time, flux = time[order], flux[order]
     err = None if err is None else err[order]
-    if np.median(np.diff(time)) >= width / 2:
+    if np.median(np.diff(time)) >= width * (1 - 1e-9):
         return time, flux, err
 
     _, idx, counts = np.unique(
         np.floor((time - time[0]) / width).astype(np.int64), return_inverse=True, return_counts=True
     )
+    if err is not None:
+        weights = 1.0 / err**2
+        weight_sum = np.bincount(idx, weights)
+        t_bin = np.bincount(idx, weights * time) / weight_sum
+        f_bin = np.bincount(idx, weights * flux) / weight_sum
+        return t_bin, f_bin, 1.0 / np.sqrt(weight_sum)
     t_bin = np.bincount(idx, weights=time) / counts
     f_bin = np.bincount(idx, weights=flux) / counts
-    e_bin = None if err is None else np.sqrt(np.bincount(idx, weights=err**2)) / counts
-    return t_bin, f_bin, e_bin
+    return t_bin, f_bin, None
 
 
 def capped_oversampling(

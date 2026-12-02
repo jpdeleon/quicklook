@@ -174,3 +174,74 @@ def test_vetting_prefers_gls_rotation_period():
 
     assert ql.vet_ttv_detection() is False
     assert ql.tls_results["ttv_rotation_alias"] is True
+
+
+# --- per-transit SNR gate --------------------------------------------------------------
+# TOI-2339.01 and TOI-3970.01 (median per-transit S/N 5.3 and 4.3, no transit above 10)
+# were flagged with 100 and 90 min amplitudes: the trapezoid fits to such shallow
+# transits wander and their quoted timing errors are 5 min against a 45-65 min scatter.
+
+
+def _timed(*snrs):
+    return tuple(
+        TransitTime(i, T0 + i * PERIOD, 0.001, DUR, 0.01, snr) for i, snr in enumerate(snrs)
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("snr", [4.3, 5.3, 9.9])
+def test_vetting_rejects_detection_of_low_snr_transits(snr):
+    ql = _vetted_ql(period=2.7444, toi_period=2.7443, prot=9.0)
+    ql.ttv_times = _timed(*[snr] * 8)
+
+    assert ql.vet_ttv_detection() is False
+    r = ql.tls_results
+    assert (r["ttv_detected_raw"], r["ttv_detected"], r["ttv_low_snr"]) == (True, False, True)
+    assert r["ttv_snr_median"] == pytest.approx(snr)
+    assert ql._ttv_verdict_label() == "rejected (vetting)"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("snr", [10.0, 38.2])
+def test_vetting_keeps_detection_of_well_measured_transits(snr):
+    ql = _vetted_ql(period=2.7444, toi_period=2.7443, prot=9.0)
+    ql.ttv_times = _timed(*[snr] * 8)
+
+    assert ql.vet_ttv_detection() is True
+    assert ql.tls_results["ttv_low_snr"] is False
+
+
+@pytest.mark.unit
+def test_vetting_snr_gate_uses_the_median_transit():
+    strong_few = _vetted_ql(period=2.7444)
+    strong_few.ttv_times = _timed(40.0, 3.0, 3.0, 3.0, 3.0)
+    strong_most = _vetted_ql(period=2.7444)
+    strong_most.ttv_times = _timed(3.0, 3.0, 30.0, 30.0, 30.0)
+
+    assert strong_few.vet_ttv_detection() is False
+    assert strong_most.vet_ttv_detection() is True
+
+
+@pytest.mark.unit
+def test_vetting_without_timed_transits_skips_the_snr_gate():
+    ql = _vetted_ql(period=2.7444)
+
+    assert ql.vet_ttv_detection() is True
+    assert ql.tls_results["ttv_low_snr"] is None
+    assert ql.tls_results["ttv_snr_median"] is None
+
+
+@pytest.mark.unit
+def test_vetting_log_names_the_low_snr_reason():
+    from loguru import logger
+
+    messages = []
+    sink = logger.add(messages.append, level="INFO")
+    try:
+        ql = _vetted_ql(period=2.7444)
+        ql.ttv_times = _timed(*[5.3] * 8)
+        ql.vet_ttv_detection()
+    finally:
+        logger.remove(sink)
+
+    assert any("median per-transit S/N 5.3 is below 10" in str(m) for m in messages)

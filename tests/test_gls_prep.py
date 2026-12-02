@@ -128,3 +128,11 @@ def test_multi_year_rotation_search_is_fast_and_finds_the_period():
     assert gls.best["P"] == pytest.approx(P_ROT, rel=0.01)
     assert gls.nf <= GLS_MAX_FREQUENCIES + 1
     assert elapsed < 60
+
+
+@pytest.mark.unit
+def test_high_uncertainty_measurement_has_little_effect_on_bin():
+    time, flux, err = bin_for_gls([0, 0.001], [1, 2], [0.001, 0.1])
+    assert flux[0] == pytest.approx(1 + 1 / 10001)
+    assert time[0] == pytest.approx(0.001 / 10001)
+    assert err[0] == pytest.approx(1 / np.sqrt(1000100))
