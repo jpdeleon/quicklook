@@ -2,7 +2,25 @@
 
 Add an opt-in `--circumbinary-search` flag to `ql run`. A planet orbiting an eclipsing binary can transit either moving star. Even when the planet's orbital period is well constrained, its transit times, depths, and durations can vary. The proposed flag selects a dedicated search immediately after light-curve loading, before generic detrending or the periodic transit search.
 
-Example invocation once implemented:
+## Single-target usage
+
+The first implementation fits a shared eccentric binary orbit and measures individual events. Install the `precession` extra for `batman`. Supply a catalog CSV with one matching target row to initialize the binary ephemeris, or let the search estimate it by box least squares. Use full BJD (TDB) for `epoch_bjd` and days for `period_days`. Optional starting values are `secondary_phase`, `eccentricity`, `omega_deg`, `inclination_deg`, `radius_sum_over_a`, `radius_ratio` (B/A), and `flux_ratio` (B/A). Additional source and uncertainty columns are retained as provenance. The fit currently uses these values as starting estimates.
+
+```csv
+target,period_days,epoch_bjd,source
+KIC8572936,27.79578193,2454979.72301,Welsh et al. 2012 binary ephemeris
+```
+
+```bash
+ql run --name KIC8572936 --circumbinary-search --eb-catalog binaries.csv --lc-file q4.fits --lc-file q5.fits --save
+ql run --name "EPIC 219394517" --circumbinary-search --pipeline EVEREST --sector 7 --save
+```
+
+For K2, `--sector` selects the campaign. Archive retrieval defaults to the latest matching segment. Use `--sector all` or an explicit segment list and select a single cadence with `--exptime` in seconds if products overlap. EVEREST v2 supplies corrected flux (`FCOR`), raw comparison photometry (`FRAW`), and raw measurement errors (`FRAW_ERR`). The input preserves flags marking outliers and transits excluded from the EVEREST fit. [EVEREST product documentation](https://luger.dev/everest/fitsfiles.html)
+
+With `--save`, the result is a single `<target>_circumbinary.zip` containing the fit and event list (`search.json`), quality-selected photometry, model, residuals and independently masked reduction (`lightcurve.csv`), and an overview plot. Event epochs use full BJD TDB, durations use days, and depths are fractional. Inspect eclipse overlap, comparison-window coverage, and raw versus corrected depths when vetting events. The orbit-linking and survey validation steps below remain planned.
+
+For TESS SPOC archive photometry:
 
 ```bash
 ql run --name TOI-1338 --circumbinary-search --save

@@ -1,0 +1,79 @@
+import json
+import subprocess
+import sys
+from zipfile import ZipFile
+
+import numpy as np
+import pandas as pd
+import pytest
+from astropy.io import fits
+
+from quicklook.circumbinary_io import read_curves
+
+
+@pytest.fixture
+def everest_file(tmp_path):
+    t = np.arange(0, 28, 0.02)
+    phase = (t - 1) / 4
+    offset = (phase + 0.5) % 1 - 0.5
+    secondary = (phase - 0.55 + 0.5) % 1 - 0.5
+    flux = 1 - 0.25 * np.exp(-((offset / 0.015) ** 2)) - 0.1 * np.exp(-((secondary / 0.013) ** 2))
+    flux[abs(t - 10.3) < 0.09] -= 0.009
+    flux += np.random.default_rng(33).normal(0, 0.0004, len(t))
+    quality = np.zeros(len(t), dtype=int)
+    quality[0], quality[1] = 1 << 23, 1 << 26
+    columns = [
+        fits.Column(name=key, format="D", array=value)
+        for key, value in dict(
+            TIME=t, FCOR=flux, FRAW=flux * 1.05, FRAW_ERR=np.full(len(t), 0.0004)
+        ).items()
+    ]
+    columns.append(fits.Column(name="QUALITY", format="J", array=quality))
+    primary = fits.PrimaryHDU()
+    primary.header.update(OBJECT="EPIC 123456789", CAMPAIGN=7, VERSION="2.0")
+    lc = fits.BinTableHDU.from_columns(columns)
+    lc.header.update(TIMEDEL=0.02, TIMESYS="TDB")
+    path = tmp_path / "everest.fits"
+    fits.HDUList([primary, lc]).writeto(path)
+    return path
+
+
+def test_everest_preserves_transit_flags_and_raw_flux(everest_file):
+    frame, sources = read_curves([everest_file], "hard", "pdcsap")
+    assert sources[0]["segment"] == 7
+    assert sources[0]["flux"] == "FCOR"
+    assert frame.time.iloc[0] == pytest.approx(2454833.02, abs=1e-8, rel=0)
+    assert frame.quality.iloc[0] == 1 << 26
+    np.testing.assert_allclose(frame.raw_flux, 1.05 * frame.flux)
+    with pytest.raises(ValueError, match="Overlapping"):
+        read_curves([everest_file, everest_file], "hard", "pdcsap")
+
+
+def test_single_target_cli_writes_independent_reductions(everest_file, tmp_path):
+    pytest.importorskip("batman")
+    catalog = tmp_path / "eb.csv"
+    catalog.write_text("target,period_days,epoch_bjd\nEPIC123456789,4,2454834\n")
+    args = [
+        "run",
+        "--name",
+        "EPIC 123456789",
+        "--circumbinary-search",
+        "--lc-file",
+        str(everest_file),
+        "--eb-catalog",
+        str(catalog),
+        "--outdir",
+        str(tmp_path),
+        "--save",
+    ]
+    subprocess.run(
+        [sys.executable, "-c", "from quicklook.cli.app import app; app()", *args], check=True
+    )
+    with ZipFile(tmp_path / "EPIC123456789_circumbinary.zip") as bundle:
+        output = json.loads(bundle.read("search.json"))
+        frame = pd.read_csv(bundle.open("lightcurve.csv"))
+        assert bundle.read("lightcurve.png").startswith(b"\x89PNG")
+    assert abs(output["binary_fit"]["period_days"] - 4) < 0.005
+    assert any(abs(event["t0"] - 2454843.3) < 0.1 for event in output["events"])
+    assert frame.loc[frame.eclipse_mask, "masked_flat_flux"].isna().all()
+    assert frame.loc[~frame.eclipse_mask, "masked_flat_flux"].notna().any()
