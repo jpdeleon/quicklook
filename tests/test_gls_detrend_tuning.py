@@ -126,6 +126,40 @@ def test_gls_falls_back_to_unmasked_lc_when_mask_covers_everything(spotted_lc):
     assert ql.init_gls().best["P"] == pytest.approx(P_ROT, rel=0.1)
 
 
+def _gls_call(ql, lc):
+    """Data and keywords ``init_gls`` hands to ``Gls`` for ``lc``."""
+    ql.raw_lc = lc
+    ql.tmask = np.zeros(len(lc), dtype=bool)
+    with patch("quicklook.tql.Gls") as gls:
+        ql.init_gls()
+    (data,), kwargs = gls.call_args
+    return data, kwargs
+
+
+@pytest.mark.unit
+def test_gls_search_over_one_sector_is_not_limited(spotted_lc):
+    ql = _run(spotted_lc, "biweight")
+
+    data, kwargs = _gls_call(ql, spotted_lc)
+
+    assert data.shape[1] == len(spotted_lc)
+    assert kwargs["ofac"] == 10
+
+
+@pytest.mark.unit
+def test_gls_search_over_a_multi_year_baseline_is_limited(spotted_lc):
+    ql = _run(spotted_lc, "biweight")
+    t = np.arange(0, 1500, 2 / 1440)
+    flux = 1 + 0.01 * np.sin(2 * np.pi * t / P_ROT)
+    lc = lk.LightCurve(time=t, flux=flux, flux_err=np.full_like(t, 1e-3))
+    ql.Prot_search_limits = (0.1, 0.98 * 1500)
+
+    data, kwargs = _gls_call(ql, lc)
+
+    assert data.shape[1] < len(t) / 4
+    assert kwargs["ofac"] < 10
+
+
 @pytest.mark.unit
 def test_missing_gaia_name_leaves_gaiaid_unset(spotted_lc):
     ql = _run(spotted_lc, "biweight", star_names="Test star, TIC 1, KOI-959")

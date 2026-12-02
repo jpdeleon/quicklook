@@ -43,6 +43,7 @@ from quicklook.utils import (
     TESS_pix_scale,
 )
 from quicklook.gls import Gls
+from quicklook.gls_cost import limit_gls_cost
 from quicklook.plot import (
     _get_frac_depth,
     use_style,
@@ -247,7 +248,8 @@ def _adaptive_multiplier(lc):
 
     cap = np.ptp(t) / LOCOR_MIN_CYCLES
     try:
-        period = _gls_period(Gls(np.array([t, y, e]), Pbeg=0.1, Pend=cap, verbose=False))
+        data, ofac = limit_gls_cost(np.array([t, y, e]), 0.1, cap)
+        period = _gls_period(Gls(data, Pbeg=0.1, Pend=cap, ofac=ofac, verbose=False))
     except Exception as exc:  # Same GLS fallback policy as automatic LOCoR.
         return 5.0, f"unusable GLS estimate ({exc})"
     if period >= LOCOR_CAP_EDGE_FRAC * cap:
@@ -1926,7 +1928,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             logger.info(msg)
         pbeg, pmax = self.Prot_search_limits
         pend = pmax if period_max is None else min(pmax, period_max)
-        return Gls(data, Pbeg=pbeg, Pend=pend, verbose=self.verbose)
+        data, ofac = limit_gls_cost(data, pbeg, pend)
+        return Gls(data, Pbeg=pbeg, Pend=pend, ofac=ofac, verbose=self.verbose)
 
     def flatten_raw_lc(self):
         """
