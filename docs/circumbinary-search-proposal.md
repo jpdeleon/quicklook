@@ -26,6 +26,8 @@ For TESS SPOC archive photometry:
 ql run --name TOI-1338 --circumbinary-search --save
 ```
 
+The [validation report](circumbinary-validation.md) records recovery on known planets, injection and false-alarm tests, and pixel-level vetting of the catalog pilot.
+
 ## Search and outputs
 
 1. **Prepare the photometry and binary priors.** Read a versioned catalog row keyed by TIC or KIC. Convert the primary eclipse epoch to the light curve’s time system and retain the source, uncertainty, and component convention for each measurement. Use the period and epoch to predict eclipse windows, then refine them on the observed data. Optional priors include eccentricity components, inclination, fractional radii, passband flux ratio, and mass ratio. Where an ephemeris is missing, seed it with a box least squares search and check for a half-period alias. Preserve exposure lengths, flux errors, quality flags, and gaps.
