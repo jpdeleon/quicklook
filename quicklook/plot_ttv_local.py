@@ -6,7 +6,7 @@ import matplotlib.pyplot as pl
 import numpy as np
 
 from quicklook.ttv import trapezoid
-from quicklook.ttv_local import BASELINE_ORDER, HALF_WINDOW, LocalTTVResult
+from quicklook.ttv_local import BASELINE_ORDER, LocalTTVResult, half_window
 
 MIN = 1440.0
 GALLERY_COLS = 6
@@ -108,10 +108,11 @@ def plot_transit_gallery(result: LocalTTVResult, time, flux, title: str = "") ->
     for ax, s in zip(axes.flat, result.singles):
         ax.axis("on")
         tc0 = result.t0 + s.epoch * result.period
-        sel = np.abs(t - tc0) < HALF_WINDOW
+        hw = half_window(result.duration)
+        sel = np.abs(t - tc0) < hw
         if sel.sum() < BASELINE_ORDER + 3:
             continue
-        x = (t[sel] - tc0) / HALF_WINDOW
+        x = (t[sel] - tc0) / hw
         model = -trapezoid(t[sel], tc0 + s.fit.offset, result.duration)
         A = np.column_stack([np.vander(x, BASELINE_ORDER + 1), model])
         coef, *_ = np.linalg.lstsq(A, f[sel], rcond=None)

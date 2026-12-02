@@ -28,6 +28,15 @@ BASELINE_ORDER = 3
 OFFSET_MAX = 0.25  # days (6 h); also capped at a quarter period
 OFFSET_STEP = 2.0 / MINUTES_PER_DAY
 DURATION_GRID_H = np.arange(0.75, 6.01, 0.25)
+# The grid reaches DURATION_HINT_FACTOR x the caller's duration estimate, and grows by
+# DURATION_GRID_GROWTH while its best duration is the last point. Either way it stops at
+# DURATION_MAX_H or DURATION_MAX_PERIOD_FRACTION of the period, whichever is shorter.
+DURATION_HINT_FACTOR = 2.0
+DURATION_GRID_GROWTH = 1.5
+DURATION_MAX_H = 16.0
+DURATION_MAX_PERIOD_FRACTION = 0.25
+# Baseline half-window per unit duration; equals HALF_WINDOW at the 6 h grid edge.
+WINDOW_DURATIONS = 1.2
 GRID_STEP = 4.0 / MINUTES_PER_DAY
 SNR_MIN = 3.0
 MIN_IN_TRANSIT = 10  # cadences within ~1 h of the predicted mid-time
@@ -160,14 +169,25 @@ def _robust_sigma(flux) -> float:
 # --- joint linear fit ---------------------------------------------------------------
 
 
+def half_window(duration: float) -> float:
+    """Days of data on each side of a transit for its cubic baseline.
+
+    ``HALF_WINDOW`` up to a 6 h transit. A longer transit gets a proportionally wider
+    window: with a fixed one, the cubic absorbs part of the transit and biases the
+    depth and mid-time.
+    """
+    return max(HALF_WINDOW, WINDOW_DURATIONS * float(duration))
+
+
 def _segment(t, f, tc, duration, keep):
     """Baseline-projected flux and transit model for one transit window (or None)."""
-    lo, hi = np.searchsorted(t, [tc - HALF_WINDOW, tc + HALF_WINDOW])
+    hw = half_window(duration)
+    lo, hi = np.searchsorted(t, [tc - hw, tc + hw])
     tt, ff, kk = t[lo:hi], f[lo:hi], keep[lo:hi]
     tt, ff = tt[kk], ff[kk]
     if tt.size < BASELINE_ORDER + 3:
         return None
-    q, _ = np.linalg.qr(np.vander((tt - tc) / HALF_WINDOW, BASELINE_ORDER + 1))
+    q, _ = np.linalg.qr(np.vander((tt - tc) / hw, BASELINE_ORDER + 1))
     y = ff - q @ (q.T @ ff)
     m = -trapezoid(tt, tc, duration)
     m = m - q @ (q.T @ m)
@@ -264,16 +284,54 @@ def measure_offset(t, f, tcs, duration, sigma, keep=None, offsets=None) -> Offse
 # --- pipeline -------------------------------------------------------------------------
 
 
-def duration_offset_map(t, f, period, t0, epochs, sigma, keep=None):
+def duration_offset_map(t, f, period, t0, epochs, sigma, keep=None, durations_h=None):
     """sqrt(Delta-chi2) of all ``epochs`` stacked over (duration, common offset)."""
     half = min(OFFSET_MAX, 0.25 * period)
     offsets = np.arange(-half, half + 1e-12, GRID_STEP)
-    durations = DURATION_GRID_H / 24
+    durations = np.asarray(DURATION_GRID_H if durations_h is None else durations_h, float) / 24
     tcs = [t0 + n * period for n in epochs]
     grid = np.full((durations.size, offsets.size), np.nan)
     for i, d in enumerate(durations):
         dchi, _ = scan_offsets(t, f, tcs, d, sigma, offsets, keep)
         grid[i] = np.sqrt(np.clip(dchi, 0, None))
+    return offsets, durations, grid
+
+
+def stacked_duration_map(t, f, period, t0, epochs, sigma, keep=None, duration_hint=None):
+    """``duration_offset_map`` with a duration grid wide enough for the transit.
+
+    The default grid ends at 6 h. On a longer transit the best duration sits on that
+    edge, or, because a 6 h window lets the cubic baseline absorb the dip, on a shorter
+    one, and every mid-time is then fitted with a box that is too short. The grid is
+    therefore extended to ``DURATION_HINT_FACTOR`` x ``duration_hint`` (days), and
+    further while its best duration is its last point. A grid that needs neither is
+    the default one, unchanged.
+    """
+    step_h = float(DURATION_GRID_H[1] - DURATION_GRID_H[0])
+    limit_h = max(
+        DURATION_GRID_H[-1], min(DURATION_MAX_H, DURATION_MAX_PERIOD_FRACTION * period * 24)
+    )
+    hint_h = 0.0 if duration_hint is None else DURATION_HINT_FACTOR * float(duration_hint) * 24
+    grid_h = DURATION_GRID_H
+    if np.isfinite(hint_h) and hint_h > DURATION_GRID_H[-1]:
+        extra_h = np.arange(DURATION_GRID_H[-1] + step_h, min(limit_h, hint_h) + 1e-9, step_h)
+        grid_h = np.concatenate([DURATION_GRID_H, extra_h])
+    offsets, durations, grid = duration_offset_map(
+        t, f, period, t0, epochs, sigma, keep, durations_h=grid_h
+    )
+    while np.isfinite(grid).any() and durations[-1] * 24 < limit_h:
+        if np.unravel_index(np.nanargmax(grid), grid.shape)[0] != durations.size - 1:
+            break
+        edge_h = durations[-1] * 24
+        top_h = min(limit_h, edge_h * DURATION_GRID_GROWTH)
+        extra_h = np.arange(edge_h + step_h, top_h + 1e-9, step_h)
+        if extra_h.size == 0:
+            break
+        _, extra_d, extra_grid = duration_offset_map(
+            t, f, period, t0, epochs, sigma, keep, durations_h=extra_h
+        )
+        durations = np.concatenate([durations, extra_d])
+        grid = np.vstack([grid, extra_grid])
     return offsets, durations, grid
 
 
@@ -287,7 +345,7 @@ def _injection_errors(t, f, period, t0, duration, depth, sigma, avoid, offsets, 
         epochs = [
             n
             for n in covered_epochs(t, period, t0p)
-            if not avoid(t0p + n * period, HALF_WINDOW + offsets[-1])
+            if not avoid(t0p + n * period, half_window(duration) + offsets[-1])
         ]
         if not epochs:
             continue
@@ -323,7 +381,8 @@ def run_local_ttv(
     """Duration/offset map, per-visit and per-transit offsets, calibrated errors.
 
     ``flux`` is the normalised, *un-flattened* light curve. ``duration`` (days) is
-    only a fallback: the best duration of the stacked map is used.
+    a fallback and a hint: the best duration of the stacked map is used, and the map's
+    duration grid reaches past its 6 h edge when ``duration`` or the data call for it.
     """
     t, f = np.asarray(time, dtype=float), np.asarray(flux, dtype=float)
     ok = np.isfinite(t) & np.isfinite(f)
@@ -333,7 +392,9 @@ def run_local_ttv(
     if not epochs:
         return None
     sigma = _robust_sigma(f)
-    g_off, g_dur, grid = duration_offset_map(t, f, period, t0, epochs, sigma)
+    g_off, g_dur, grid = stacked_duration_map(
+        t, f, period, t0, epochs, sigma, duration_hint=duration
+    )
     if np.isfinite(grid).any():
         i, _ = np.unravel_index(np.nanargmax(grid), grid.shape)
         duration = float(g_dur[i])
@@ -409,8 +470,10 @@ __all__ = [
     "SingleTiming",
     "VisitTiming",
     "covered_epochs",
+    "half_window",
     "joint_fit",
     "measure_offset",
     "run_local_ttv",
     "split_visits",
+    "stacked_duration_map",
 ]
