@@ -57,3 +57,7 @@ Each point is a finite, zero-quality-flag Kepler long-cadence PDCSAP measurement
 ![Kepler-34 light curve, three published transit windows, and folded stellar eclipses](img/circumbinary-kepler-34.png)
 
 ![Kepler-35 light curve, four published transit windows, and folded stellar eclipses](img/circumbinary-kepler-35.png)
+
+### Single-target diagnostics
+
+The ZIP includes an eclipse-fold and timing-residual figure (`eclipses.png`) and one raw/subtracted/masked close-up per event, numbered in JSON order. Each event retains the search measurement and adds a local exposure-integrated trapezoid fit with a linear baseline. Its center (BJD TDB), duration (days), and fractional depth have formal one-sigma errors conditional on fixed ingress fraction and independent errors, scaled up for excess scatter. Insufficient baseline, a bound-limited fit, or a singular fit yields a null local fit. The binary timing table uses time shifts of the fitted, folded eclipse shape with a local linear baseline. It requires both eclipse wings and both flanks. Contact flags identify a fitted event window intersecting a model contact and recurrence at that contact in a distinct binary cycle.

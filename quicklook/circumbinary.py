@@ -10,6 +10,7 @@ from astropy.timeseries import BoxLeastSquares
 from scipy.optimize import least_squares
 from scipy.stats import binned_statistic
 
+from .circumbinary_diagnostics import eclipse_diagnostics, measure_dip, write_figures
 from .single_event import single_event_search
 from .single_event_detrend import detrend
 
@@ -196,7 +197,10 @@ def fit_binary(time, flux, error, exposure, prior):
     curve = evaluate(solution.x, evaluators(t, exposure), len(t))
     if 1 - np.min(curve) < 3 * np.median(error):
         raise ValueError("No resolved binary eclipse in the fitted model")
+    params.w, params.t0 = omega, dt
+    secondary_time = models[0][1].get_t_secondary(params)
     return curve, dict(
+        secondary_phase=((secondary_time - dt) / params.per) % 1,
         epoch_bjd=epoch + dt,
         period_days=period + dp,
         radius_sum_over_a=rsum,
@@ -296,6 +300,7 @@ def search(frame, sources, prior):
         _, model[good], fit = min(solutions, key=lambda result: result[0])
         fit["trial_periods_days"] = [row[2]["period_days"] for row in solutions]
     frame["binary_model"] = model
+    frame["normalized_error"] = error
     frame["normalized_input"] = flat
     mask = model < 1 - 1e-7
     frame["eclipse_mask"] = mask
@@ -320,6 +325,15 @@ def search(frame, sources, prior):
             events.append(
                 dict(
                     **asdict(event),
+                    source=int(frame.source.iloc[idx[0]]),
+                    exposure_days=exposure[idx[0]],
+                    local_fit=measure_dip(
+                        time[idx],
+                        residual[idx] if primary == "residual" else independent,
+                        error[idx],
+                        exposure[idx[0]],
+                        event,
+                    ),
                     primary_pass=primary,
                     masked_detection=asdict(masked) if masked is not None else None,
                     raw_depth=local_depth(frame.raw_flux.to_numpy()[idx], inside, flank),
@@ -330,6 +344,7 @@ def search(frame, sources, prior):
                 )
             )
     frame["residual_flux"], frame["masked_flat_flux"] = residual, comparison
+    fit["eclipse_timings"] = eclipse_diagnostics(frame, fit, events)
     return fit, sorted(events, key=lambda event: -event["snr"])
 
 
@@ -359,6 +374,7 @@ def save_results(path, target, frame, sources, prior, fit, events, overwrite):
             fig.savefig(figure)
             with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as output:
                 output.write(figure, figure.name)
+                write_figures(output, frame, fit, events)
                 output.writestr("lightcurve.csv", frame.to_csv(index=False))
                 output.writestr(
                     "search.json",
