@@ -29,9 +29,9 @@ def spotted_lc():
     return lc
 
 
-def _run(lc, flatten_method):
+def _run(lc, flatten_method, star_names="Test star, TIC 1, Gaia DR3 1", **kwargs):
     exofop = {
-        "basic_info": {"star_names": "Test star, TIC 1, Gaia DR3 1", "tic_id": "1"},
+        "basic_info": {"star_names": star_names, "tic_id": "1"},
         "coordinates": {"ra": 10.0, "dec": -10.0},
         "planet_parameters": [],
     }
@@ -54,6 +54,7 @@ def _run(lc, flatten_method):
             flatten_method=flatten_method,
             tls_use_threads=1,
             verbose=False,
+            **kwargs,
         )
 
 
@@ -80,6 +81,34 @@ def test_tls_period_limits_unchanged(spotted_lc):
 
     assert ql.Porb_min == pytest.approx(0.1)
     assert ql.Porb_max <= span
+
+
+@pytest.mark.unit
+def test_period_limits_narrow_tls_but_not_the_rotation_search(spotted_lc):
+    # A TLS window around a 10 d orbit must not force the 5 d rotation period
+    # into [9.8, 10.2] d (which made every TTV detection a "rotation alias").
+    ql = _run(spotted_lc, "locor", Porb_limits=(9.8, 10.2))
+
+    assert (ql.Porb_min, ql.Porb_max) == pytest.approx((9.8, 10.2))
+    assert ql.Prot_search_limits[0] == pytest.approx(0.1)
+    assert ql.window_length == pytest.approx(P_ROT, rel=0.1)
+    assert ql.init_gls().best["P"] == pytest.approx(P_ROT, rel=0.1)
+
+
+@pytest.mark.unit
+def test_gls_falls_back_to_unmasked_lc_when_mask_covers_everything(spotted_lc):
+    ql = _run(spotted_lc, "biweight")
+    ql.tmask = np.ones(len(ql.raw_lc), dtype=bool)
+
+    assert ql.init_gls().best["P"] == pytest.approx(P_ROT, rel=0.1)
+
+
+@pytest.mark.unit
+def test_missing_gaia_name_leaves_gaiaid_unset(spotted_lc):
+    ql = _run(spotted_lc, "biweight", star_names="Test star, TIC 1, KOI-959")
+
+    assert ql.gaia_name is None
+    assert ql.gaiaid is None
 
 
 class _FakeGls:

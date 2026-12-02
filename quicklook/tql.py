@@ -83,6 +83,12 @@ LOCOR_MIN_CYCLES = 3
 # A GLS peak within this fraction of that cap is treated as trend-dominated.
 LOCOR_CAP_EDGE_FRAC = 0.95
 
+# Shortest period (d) searched by TLS and the GLS rotation search by default.
+DEFAULT_PERIOD_MIN = 0.1
+# Fewest out-of-transit points the GLS rotation search runs on; below this the
+# transit mask is ignored (a bad ephemeris can mask the whole light curve).
+MIN_GLS_POINTS = 100
+
 # Largest fraction of finite cadences allowed to be <= 0 before detrending.
 # wotan treats non-positive flux as masked; a window that is entirely
 # non-positive makes its biweight loop run forever (NaN centre under numba
@@ -456,16 +462,19 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.tmask = self.get_transit_mask()
         self._check_cancel("before flattening light curve")
         # flatten_raw_lc() tunes LOCoR's period, the rotation-aware window and
-        # spline max_splines via init_gls(), which searches Porb_min..Porb_max.
-        # Set them from the raw baseline first; Porb_max is refined below from
-        # the flattened baseline (edge_cutoff may trim it) for the TLS search.
-        self.Porb_min = 0.1 if Porb_limits is None else Porb_limits[0]
+        # spline max_splines via init_gls(). The rotation search always spans
+        # the full default range: Porb_limits narrows only the transit search,
+        # otherwise the rotation period is forced into the orbital window and
+        # every TTV detection there looks like a rotation alias.
         raw_time = self.raw_lc.time.value
-        self.Porb_max = (
-            default_period_ceiling(np.nanmax(raw_time) - np.nanmin(raw_time), extend_period_ceiling)
-            if Porb_limits is None
-            else Porb_limits[1]
+        raw_ceiling = default_period_ceiling(
+            np.nanmax(raw_time) - np.nanmin(raw_time), extend_period_ceiling
         )
+        self.Prot_search_limits = (DEFAULT_PERIOD_MIN, raw_ceiling)
+        # Porb_max is refined below from the flattened baseline (edge_cutoff
+        # may trim it) for the TLS search.
+        self.Porb_min = DEFAULT_PERIOD_MIN if Porb_limits is None else Porb_limits[0]
+        self.Porb_max = raw_ceiling if Porb_limits is None else Porb_limits[1]
         # self.flat_lc, self.trend_lc = self.raw_lc.flatten(return_trend=True)
         self.flat_lc, self.trend_lc = self.flatten_raw_lc()
         self._check_cancel("after flattening light curve")
@@ -1834,9 +1843,18 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
     def init_gls(self, period_max: float | None = None):
         """GLS periodogram of the transit-masked raw light curve.
 
-        ``period_max`` caps the search (default ``Porb_max``).
+        The search spans ``Prot_search_limits``, not the TLS ``Porb_min``..
+        ``Porb_max``, so ``--period-limits`` does not bias the rotation period.
+        ``period_max`` caps the search.
         """
         masked_lc = self.raw_lc[~self.tmask]
+        if len(masked_lc) < MIN_GLS_POINTS:
+            # A bad ephemeris (e.g. a placeholder period) can mask everything.
+            logger.warning(
+                f"Transit mask leaves {len(masked_lc)} points; "
+                "running GLS on the unmasked light curve."
+            )
+            masked_lc = self.raw_lc
         if self.pipeline == "pathos":
             data = np.array(
                 [
@@ -1855,8 +1873,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         if self.verbose:
             msg = "Estimating rotation period using Generalized Lomb-Scargle (GLS) periodogram..."
             logger.info(msg)
-        pend = self.Porb_max if period_max is None else min(self.Porb_max, period_max)
-        return Gls(data, Pbeg=self.Porb_min, Pend=pend, verbose=self.verbose)
+        pbeg, pmax = self.Prot_search_limits
+        pend = pmax if period_max is None else min(pmax, period_max)
+        return Gls(data, Pbeg=pbeg, Pend=pend, verbose=self.verbose)
 
     def flatten_raw_lc(self):
         """
