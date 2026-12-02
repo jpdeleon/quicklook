@@ -22,11 +22,11 @@ connects it to the pipeline:
    the rotation period and the fits would time starspots. (`--mask-ephem` cuts
    those transits out, so it disables this; a catalogue TFOP ephemeris does
    not take over from TLS.) Otherwise it is the TLS period, T0 and duration.
-   TLS converts its best-fit width to days by dividing by every epoch in the
+   TLS versions older than 2.0.2 convert its best-fit width to days by dividing by every epoch in the
    baseline, including those in data gaps, so on stitched multi-year light
    curves its duration comes out far too short (TOI-270 c: 0.11 h for a
    1.66 h transit). quicklook rescales it by the fraction of epochs that have
-   data and keeps TLS's value as `duration_tls_raw` in `*_tls.h5`.
+   data. TLS 2.0.2 and later handle gaps internally. Quicklook keeps TLS's value as `duration_tls_raw` in `*_tls.h5`.
    The TLS signal must count as periodic, as in the single-transit search
    (SDE ≥ 7 and at least 3 transits). Otherwise, if
    `--single-event-search` is also on, three or more single events are

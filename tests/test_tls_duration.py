@@ -9,6 +9,7 @@ import pytest
 from lightkurve import LightCurve
 from transitleastsquares import transitleastsquares
 
+from quicklook import tls_duration
 from quicklook import tql as tql_mod
 from quicklook.tls_duration import (
     RAW_DURATION_KEY,
@@ -46,14 +47,16 @@ def test_leaves_duration_alone_without_usable_gap_counts(counts):
 
 
 @pytest.mark.unit
-def test_correct_tls_duration_keeps_raw_value_and_is_idempotent():
+@pytest.mark.parametrize(("legacy", "expected"), [(True, 0.02), (False, 0.01)])
+def test_correct_tls_duration_keeps_raw_value_and_is_idempotent(monkeypatch, legacy, expected):
+    monkeypatch.setattr(tls_duration, "TLS_NEEDS_GAP_CORRECTION", legacy)
     res = _TLSResult({"duration": 0.01, "transit_count": 20, "distinct_transit_count": 10})
 
     correct_tls_duration(res)
     correct_tls_duration(res)
 
     assert res[RAW_DURATION_KEY] == pytest.approx(0.01)
-    assert res.duration == pytest.approx(0.02)
+    assert res.duration == pytest.approx(expected)
 
 
 @pytest.mark.unit
@@ -62,17 +65,17 @@ def test_correct_tls_duration_accepts_none():
 
 
 @pytest.mark.slow
-def test_real_tls_underestimates_gapped_duration_and_correction_recovers_it():
+def test_real_tls_returns_accurate_final_duration_across_gaps():
     t, f = _gapped_lc()
     res = transitleastsquares(t, f, np.full_like(f, 5e-4), verbose=False).power(
         period_min=4.9, period_max=5.1, use_threads=1, show_progress_bar=False
     )
     assert res.period == pytest.approx(PERIOD, rel=1e-3)
-    # Most epochs fall in the 400 d gap, so TLS's own duration is far too short.
-    assert res.duration < 0.3 * DURATION
+    raw = res.duration
 
     correct_tls_duration(res)
 
+    assert res[RAW_DURATION_KEY] == raw
     assert res.duration == pytest.approx(DURATION, rel=0.2)
 
 
@@ -90,6 +93,7 @@ class _ScriptedTLS:
 def test_tls_search_returns_the_corrected_duration(monkeypatch):
     t, f = _gapped_lc()
     lc = LightCurve(time=t, flux=f, flux_err=np.full_like(f, 5e-4))
+    monkeypatch.setattr(tls_duration, "TLS_NEEDS_GAP_CORRECTION", True)
     monkeypatch.setattr(tql_mod, "tls", _ScriptedTLS)
     _ScriptedTLS.result = _TLSResult(
         {

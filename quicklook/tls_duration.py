@@ -18,8 +18,12 @@ transit can be fitted.
 
 from __future__ import annotations
 
-import numpy as np
+from importlib.metadata import version
 
+import numpy as np
+from packaging.version import Version
+
+TLS_NEEDS_GAP_CORRECTION = Version(version("transitleastsquares")) < Version("2.0.2")
 RAW_DURATION_KEY = "duration_tls_raw"
 
 
@@ -53,7 +57,8 @@ def correct_tls_duration(results):
         return results
     raw = results.get("duration")
     results[RAW_DURATION_KEY] = raw
-    results["duration"] = gap_corrected_duration(
-        raw, results.get("transit_count"), results.get("distinct_transit_count")
-    )
+    if TLS_NEEDS_GAP_CORRECTION:
+        results["duration"] = gap_corrected_duration(
+            raw, results.get("transit_count"), results.get("distinct_transit_count")
+        )
     return results
