@@ -417,6 +417,14 @@ def run(
         "on its own and test the O-C against a linear ephemeris for transit-timing "
         "variations; needs >=3 transits",
     ),
+    ttv_window: float = typer.Option(
+        None,
+        "--ttv-window",
+        min=0.01,
+        help="With --ttv-search, search +-N transit durations around each predicted "
+        "time (default 1, capped at 0.25 P) for large TTVs; capped at 0.45 P, and the "
+        "per-transit SNR cut rises with the width to keep false fits rare",
+    ),
     precession_search: bool = typer.Option(
         False,
         "--precession-search",
@@ -575,6 +583,7 @@ def run(
         extend_period_ceiling=extend_period_ceiling,
         single_event_search=single_event_search,
         ttv_search=ttv_search,
+        ttv_window=ttv_window,
         precession_search=precession_search,
         precession_mode=precession_mode,
     )

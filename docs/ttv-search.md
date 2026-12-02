@@ -34,12 +34,14 @@ connects it to the pipeline:
 2. **Per-transit fits.** Around each predicted time `T0 + n·P`, a trapezoid
    (ingress 15% of the duration) on a local linear baseline is fitted with a
    free mid-time within ±δ, a free depth and a free duration (0.5–2.5× the
-   TLS value). δ is one duration, capped at a quarter of the period. A coarse
+   TLS value). δ is one duration, capped at a quarter of the period;
+   `--ttv-window N` widens it to N durations, capped at 0.45 P (see
+   [Large TTVs](#large-ttvs)). A coarse
    grid over the mid-time is refined with `scipy.optimize.least_squares`. The
    timing error comes from the Jacobian, scaled up by the reduced χ² when the
    local scatter exceeds white noise. An epoch is skipped if it has less than
    half the expected cadences in transit or within one duration on either
-   side, if its depth SNR is below 3, if the fit is pinned at ±δ, or if its
+   side, if its depth SNR is below 3 (higher in a widened window), if the fit is pinned at ±δ, or if its
    timing error is not positive or exceeds δ. A singular fit covariance
    (for example long cadence with no point in ingress or egress) gives such
    errors, and a zero error would take infinite weight in the O−C fit.
@@ -238,3 +240,28 @@ a candidate for follow-up, not a result.
   too.
 - Depth and duration are fitted per transit and stored, but not yet tested for
   variation.
+
+## Large TTVs
+
+The default ±1-duration window misses transits displaced by more than about
+one duration from the linear ephemeris, for example TOI-4504 c, whose TTVs
+reach ±2 d on an 83 d orbit with 7.5 h transits. `--ttv-window N` searches
+±N durations instead, capped at 0.45 P so that the windows of neighbouring
+transits never overlap:
+
+```bash
+ql run --name TOI-4504.01 --sector all --exptime 120 --ttv-search --ttv-window 7 --save
+```
+
+A wider window tries more mid-times, so noise dips pass a fixed SNR cut more
+often. The per-transit depth SNR cut therefore rises with the window width to
+keep the false-alarm probability per window equal to that of SNR 3 over ±1
+duration, counting one independent trial per duration (`snr_threshold`): about
+3.3 at ±3 durations, 3.5 at ±7 and 3.6 at ±10. In pure-noise simulations this
+keeps accepted false fits at 1–2% of epochs up to ±10 durations, where a fixed
+SNR 3 cut accepts 11%. The cut applied is saved as `ttv_snr_min` next to
+`ttv_delta`.
+
+A wider window cannot recover transits that are too shallow to detect one at
+a time (TOI-1408 c, for example, is 87 ppm deep). Those need a search that
+stacks transits along a non-linear ephemeris (QATS) or a photodynamical model.
