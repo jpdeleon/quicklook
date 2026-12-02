@@ -8,12 +8,15 @@ import pytest
 from quicklook.single_event import SingleEvent
 from quicklook.ttv import (
     TTV_PVALUE_MAX,
+    TTV_SNR_MIN,
     TransitTime,
     chain_events,
     cycle_count_solutions,
+    default_delta,
     fit_transit_time,
     fit_transit_times,
     linear_ephemeris,
+    snr_threshold,
     trapezoid,
     ttv_mask,
     ttv_statistics,
@@ -304,3 +307,71 @@ def test_zero_error_epoch_no_longer_makes_the_ephemeris_nan(monkeypatch):
     assert np.isfinite(stats.ephemeris.period)
     assert stats.ephemeris.period == pytest.approx(PERIOD, abs=1e-3)
     assert not stats.detected
+
+
+# --- search window (--ttv-window) ------------------------------------------------------
+
+LARGE_TTV = 0.5 * np.where(np.arange(15) % 2, 1, -1)  # ~4 durations, like TOI-4504 c
+
+
+def test_default_delta_is_one_duration_capped_at_a_quarter_period():
+    assert default_delta(PERIOD, DUR) == pytest.approx(DUR)
+    assert default_delta(0.3, DUR) == pytest.approx(0.25 * 0.3)
+
+
+def test_n_durations_widens_the_window_up_to_045_period():
+    assert default_delta(PERIOD, DUR, n_durations=6) == pytest.approx(6 * DUR)
+    assert default_delta(PERIOD, DUR, n_durations=50) == pytest.approx(0.45 * PERIOD)
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, np.nan])
+def test_n_durations_must_be_positive(bad):
+    with pytest.raises(ValueError, match="positive"):
+        default_delta(PERIOD, DUR, n_durations=bad)
+
+
+def test_snr_threshold_keeps_the_default_cut_for_default_or_narrower_windows():
+    assert snr_threshold(DUR, DUR) == pytest.approx(TTV_SNR_MIN)
+    assert snr_threshold(0.5 * DUR, DUR) == pytest.approx(TTV_SNR_MIN)
+
+
+def test_snr_threshold_rises_with_the_window_width():
+    cuts = [snr_threshold(n * DUR, DUR) for n in (2, 7, 30)]
+    assert TTV_SNR_MIN < cuts[0] < cuts[1] < cuts[2]
+    assert cuts[1] == pytest.approx(3.55, abs=0.05)
+
+
+def test_default_window_misses_ttvs_of_several_durations():
+    t, f = _light_curve(shifts=LARGE_TTV)
+    assert len(fit_transit_times(t, f, PERIOD, T0, DUR)) == 0
+
+
+def test_wider_window_recovers_ttvs_of_several_durations():
+    t, f = _light_curve(shifts=LARGE_TTV)
+    delta = default_delta(PERIOD, DUR, n_durations=6)
+    times = fit_transit_times(t, f, PERIOD, T0, DUR, delta)
+    epochs = np.array([tt.epoch for tt in times])
+    assert len(times) == 15
+    assert np.allclose([tt.tc for tt in times], T0 + PERIOD * epochs + LARGE_TTV[epochs], atol=0.01)
+    assert ttv_statistics(times).detected
+
+
+def _false_fit_rate(n_durations, seeds=range(20)):
+    """Fraction of epochs where pure noise yields an accepted transit fit."""
+    t = np.arange(0.0, T0 + 15 * PERIOD, CADENCE)
+    delta = default_delta(PERIOD, DUR, n_durations)
+    fits = 0
+    for seed in seeds:
+        f = 1 + np.random.default_rng(seed).normal(0, NOISE, t.size)
+        fits += len(fit_transit_times(t, f, PERIOD, T0, DUR, delta))
+    return fits / (len(seeds) * 15)
+
+
+def test_scaled_snr_cut_keeps_false_fits_rare_in_a_wide_window(monkeypatch):
+    # Measured over 40 seeds: 1.2% of epochs (default), 1.8% (+-10 durations);
+    # a fixed SNR 3 cut would give 11% at +-10 durations.
+    scaled = _false_fit_rate(10)
+    monkeypatch.setattr("quicklook.ttv.snr_threshold", lambda delta, duration: TTV_SNR_MIN)
+    fixed = _false_fit_rate(10)
+    assert scaled < 0.04
+    assert scaled < fixed / 3

@@ -400,6 +400,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         neighbor_check: bool = True,
         single_event_search: bool = False,
         ttv_search: bool = False,
+        ttv_window: float | None = None,
         precession_search: bool = False,
         precession_mode: str = "auto",
         window_t14_multiplier: float | None = None,
@@ -441,6 +442,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.max_planets = max_planets
         self.single_event_search = single_event_search
         self.ttv_search = ttv_search
+        self.ttv_window = ttv_window
         self.precession_search = precession_search
         self.precession_mode = precession_mode
         # Optional zero-arg callable polled inside the long TGLC ePSF loop;

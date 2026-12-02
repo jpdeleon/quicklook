@@ -33,6 +33,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.optimize import least_squares
 from scipy.stats import chi2 as chi2_dist
+from scipy.stats import norm
 
 from quicklook.duo import events_consistent
 from quicklook.single_event import SingleEvent
@@ -40,6 +41,9 @@ from quicklook.single_event import SingleEvent
 INGRESS_FRACTION = 0.15  # ingress/egress length as a fraction of the total duration
 TTV_DELTA_DURATIONS = 1.0  # search +-delta = this many durations around the prediction ...
 TTV_DELTA_PERIOD_FRACTION = 0.25  # ... but never more than this fraction of the period
+# Cap for a window widened with ``n_durations`` (``--ttv-window``): just under
+# half a period, so the windows of neighbouring transits never overlap.
+TTV_WIDE_DELTA_PERIOD_FRACTION = 0.45
 TTV_SNR_MIN = 3.0  # per-transit depth / depth error
 TTV_PVALUE_MAX = 1e-3  # linear ephemeris rejected below this p-value
 TTV_MIN_TRANSITS = 3
@@ -222,7 +226,7 @@ def fit_transit_time(
     tc_err, depth_err = float(err[0]), float(err[2])
     snr = depth / depth_err if depth_err > 0 else 0.0
     pinned = abs(tc - tc_pred) > _EDGE_FRACTION * delta
-    if snr < TTV_SNR_MIN or pinned or not _usable_tc_err(tc_err, delta):
+    if snr < snr_threshold(delta, duration) or pinned or not _usable_tc_err(tc_err, delta):
         return None
     if not _covered(t, tc, dur, cadence):
         return None
@@ -281,9 +285,36 @@ def inflate_errors(times, beta: float) -> tuple[TransitTime, ...]:
     )
 
 
-def default_delta(period: float, duration: float) -> float:
-    """Half-width (days) of the window searched around each predicted time."""
-    return float(min(TTV_DELTA_DURATIONS * duration, TTV_DELTA_PERIOD_FRACTION * period))
+def default_delta(period: float, duration: float, n_durations: float | None = None) -> float:
+    """Half-width (days) of the window searched around each predicted time.
+
+    By default +-``TTV_DELTA_DURATIONS`` durations, capped at
+    ``TTV_DELTA_PERIOD_FRACTION`` of the period. Large TTVs (e.g. TOI-4504 c,
+    +-2 d on an 83 d orbit with 7.5 h transits) fall outside that window;
+    ``n_durations`` widens it to that many durations, capped at
+    ``TTV_WIDE_DELTA_PERIOD_FRACTION`` of the period instead.
+    """
+    if n_durations is None:
+        return float(min(TTV_DELTA_DURATIONS * duration, TTV_DELTA_PERIOD_FRACTION * period))
+    if not n_durations > 0:
+        raise ValueError(f"n_durations must be positive, got {n_durations}")
+    return float(min(n_durations * duration, TTV_WIDE_DELTA_PERIOD_FRACTION * period))
+
+
+def snr_threshold(delta: float, duration: float) -> float:
+    """Per-transit depth SNR needed for a fit within +-``delta`` to count.
+
+    A wider window tries more mid-times, so noise dips pass a fixed cut more
+    often. The threshold keeps the false-alarm probability per window equal to
+    that of ``TTV_SNR_MIN`` over the default +-``TTV_DELTA_DURATIONS``
+    durations, counting about one independent trial per duration. Windows no
+    wider than the default keep ``TTV_SNR_MIN``. For example, +-7 durations
+    need SNR ~3.5.
+    """
+    trials = delta / (TTV_DELTA_DURATIONS * duration) if duration > 0 else 1.0
+    if not trials > 1:
+        return TTV_SNR_MIN
+    return float(norm.isf(norm.sf(TTV_SNR_MIN) / trials))
 
 
 def fit_transit_times(
@@ -497,6 +528,7 @@ __all__ = [
     "chain_events",
     "cycle_count_solutions",
     "default_delta",
+    "snr_threshold",
     "fit_transit_time",
     "fit_transit_times",
     "linear_ephemeris",
