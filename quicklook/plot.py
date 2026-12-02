@@ -636,7 +636,6 @@ def plot_gaia_sources_on_tpf(
     """
     if verbose:
         logger.info("Plotting nearby Gaia sources on tpf.")
-    assert target_gaiaid is not None
     img = np.nanmedian(tpf.flux, axis=0)
     # make aperture mask
     mask = parse_aperture_mask(tpf, sap_mask=sap_mask, **mask_kwargs)
@@ -704,7 +703,7 @@ def plot_gaia_sources_on_tpf(
         color, alpha = "red", 1.0
         # change marker color and transparency based on location & dmag
         if is_point_inside_mask(contour_points, pix):
-            if int(id) == int(target_gaiaid):
+            if target_gaiaid is not None and int(id) == int(target_gaiaid):
                 # plot x on target
                 ax.plot(
                     pix[1],
@@ -957,7 +956,6 @@ def plot_gaia_sources_on_survey(
     assert survey in list(dss_description.keys()), errmsg
     if verbose:
         logger.info("Plotting nearby Gaia sources on survey image.")
-    assert target_gaiaid is not None
     ny, nx = tpf.flux.shape[1:]
     if fov_rad is None:
         diag = np.sqrt(nx**2 + ny**2)
@@ -1025,7 +1023,7 @@ def plot_gaia_sources_on_survey(
         marker, s = "o", 100
         r, d, mag, id = row[["ra", "dec", "phot_g_mean_mag", "source_id"]]
         pix = imgwcs.all_world2pix(np.c_[r, d], 1)[0]
-        if int(id) != int(target_gaiaid):
+        if target_gaiaid is None or int(id) != int(target_gaiaid):
             gamma = 1 + 10 ** (0.4 * (mag - target_gmag))
             if depth > kmax / gamma:
                 # too deep to have originated from secondary star

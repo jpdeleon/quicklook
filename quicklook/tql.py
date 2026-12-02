@@ -38,6 +38,7 @@ from quicklook.precession_pipeline import PrecessionMixin
 from quicklook.utils import (
     get_exofop_json,
     get_params_from_exofop,
+    planet_suffix,
     TESS_TIME_OFFSET,
     TESS_pix_scale,
 )
@@ -572,10 +573,15 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         if self.verbose:
             names_block = "\n".join(f"\t{n}" for n in self.star_names)
             logger.info(f"Catalog names:\n{names_block}")
-        self.gaia_name = self.star_names[
-            np.array([i[:4].lower() == "gaia" for i in self.star_names])
-        ][0]
-        self.gaiaid = int(self.gaia_name.split()[-1])
+        gaia_names = [n for n in self.star_names if n[:4].lower() == "gaia"]
+        if gaia_names:
+            self.gaia_name = gaia_names[0]
+            self.gaiaid = int(self.gaia_name.split()[-1])
+        else:
+            # e.g. TOI-7858 (KOI-959): ExoFOP lists no Gaia cross-match. The Gaia
+            # overlays then fall back to the brightest source as the target.
+            logger.warning("ExoFOP lists no Gaia name for this target; Gaia ID unset.")
+            self.gaia_name = self.gaiaid = None
         ra, dec = (
             self.exofop_data.get("coordinates")["ra"],
             self.exofop_data.get("coordinates")["dec"],
@@ -1358,8 +1364,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         if self.verbose:
             logger.info(f"Querying ephemeris for {self.target_name}:")
         try:
-            # Use TIC latest uploaded ephem as default
-            planet_params = get_params_from_exofop(self.exofop_data, "planet_parameters")
+            # Use the latest uploaded ephem of the requested planet (.01, .02, ...)
+            planet_params = get_params_from_exofop(
+                self.exofop_data, "planet_parameters", planet=planet_suffix(self.target_name)
+            )
         except (KeyError, TypeError, ValueError, IndexError) as e:
             logger.warning(f"Latest planet params unavailable ({e}); falling back to idx=1")
             planet_params = None
@@ -2502,7 +2510,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.tls_results["n_valid_transits"] = None
 
         # Append the Gaia ID, TIC ID, and TOI ID
-        self.tls_results["gaiaid"] = int(self.gaiaid)
+        self.tls_results["gaiaid"] = None if self.gaiaid is None else int(self.gaiaid)
         self.tls_results["ticid"] = int(self.ticid)
         self.tls_results["toiid"] = self.toiid
         self.tls_results["sector"] = self.sector

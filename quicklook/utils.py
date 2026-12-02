@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from urllib.request import urlopen
@@ -20,6 +21,7 @@ __all__ = [
     "get_available_sectors",
     "get_exofop_json",
     "get_params_from_exofop",
+    "planet_suffix",
     "parse_aperture_mask",
     "compute_secthresh",
     "mag_to_flux",
@@ -257,21 +259,52 @@ def get_exofop_json(target_name: str) -> dict:
         raise ValueError(f"No TIC data found for {target_name}") from e
 
 
-def get_params_from_exofop(exofop_info, name="planet_parameters", idx=None):
+def _planet_rows(params_dict, planet):
+    """Rows of ``planet_parameters`` for one planet suffix, best first.
+
+    ExoFOP names each row ``TIC <id>.<nn>``. With a suffix (e.g. ``"01"``),
+    rows of other planets are dropped (the latest upload of a multi-planet
+    system can belong to another planet, e.g. TOI-3713.02 with no period).
+    Rows with a period come before rows without one. Falls back to all rows
+    when none matches the suffix.
+    """
+    rows = list(params_dict)
+    if planet:
+        matched = [r for r in rows if str(r.get("name", "")).endswith(f".{planet}")]
+        rows = matched or rows
+    with_period = [r for r in rows if r.get("per") not in (None, "")]
+    return with_period or rows
+
+
+def planet_suffix(target_name: str) -> str | None:
+    """Two-digit planet suffix of e.g. ``TOI-3713.01`` or ``TIC 1.02``, else None."""
+    match = re.search(r"\.(\d{2})$", str(target_name).strip())
+    return match.group(1) if match else None
+
+
+def get_params_from_exofop(exofop_info, name="planet_parameters", idx=None, planet=None):
+    """Latest-uploaded parameter row of ``name`` (or row ``idx``).
+
+    For ``planet_parameters``, ``planet`` (a suffix such as ``"01"``) restricts
+    the choice to that planet's rows; see ``_planet_rows``.
+    """
     params_dict = exofop_info.get(name)
     if not params_dict:
         return None
     try:
-        if idx is None:
-            key = "pdate" if name == "planet_parameters" else "sdate"
-            # get the latest parameter based on upload date
-            dates = [d.get(key) for d in params_dict]
-            df = pd.DataFrame({"date": dates})
-            df["date"] = pd.to_datetime(df["date"], format="mixed", errors="coerce")
-            if df["date"].isna().all():
-                idx = 0  # no parseable dates; fall back to first entry
-            else:
-                idx = df["date"].idxmax()
+        if idx is not None:
+            return params_dict[idx]
+        if name == "planet_parameters":
+            params_dict = _planet_rows(params_dict, planet)
+        key = "pdate" if name == "planet_parameters" else "sdate"
+        # get the latest parameter based on upload date
+        dates = [d.get(key) for d in params_dict]
+        df = pd.DataFrame({"date": dates})
+        df["date"] = pd.to_datetime(df["date"], format="mixed", errors="coerce")
+        if df["date"].isna().all():
+            idx = 0  # no parseable dates; fall back to first entry
+        else:
+            idx = df["date"].idxmax()
         return params_dict[idx]
     except (KeyError, TypeError, IndexError, ValueError) as e:
         logger.warning(f"Could not parse ExoFOP params ({name}): {e}")
