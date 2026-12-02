@@ -76,3 +76,7 @@ Use Quicklook with the precession extra installed and the matching fitter revisi
 python scripts/benchmark_circumbinary.py campaign.fits --out k2.json
 python scripts/benchmark_circumbinary.py sector1.fits --eb-catalog tess-holdout-prior.csv --out tess.json
 ```
+
+## Event linking on the Kepler controls
+
+Using the same Q4–Q8 event lists, binary ephemerides, and default mass-ratio trials, the highest-ranked Kepler-34 hypothesis links days 227.43, 508.33, and 513.85 into two conjunctions with a trial period of 281.78 days. It assigns A/B/B in chronological order. The published assignments are A/A/B. Kepler-35's highest-ranked hypothesis includes extra detections. A lower-ranked 63.31-day alias links the detected published windows on days 460.27 and 586.49 as two A crossings two cycles apart. These cases demonstrate the host and cycle-count ambiguity of the circular coplanar approximation. [Published event panels](https://arxiv.org/pdf/1204.3955#page=9)

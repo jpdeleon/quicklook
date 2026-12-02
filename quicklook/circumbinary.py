@@ -348,12 +348,16 @@ def search(frame, sources, prior):
     return fit, sorted(events, key=lambda event: -event["snr"])
 
 
-def save_results(path, target, frame, sources, prior, fit, events, overwrite):
+def save_results(path, target, frame, sources, prior, fit, events, overwrite, orbits=None):
     import matplotlib.pyplot as plt
     import os
     import tempfile
     import zipfile
 
+    if orbits is None:
+        from .circumbinary_orbits import link_events
+
+        orbits = link_events(frame, fit, events, prior)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as temp:
@@ -384,6 +388,7 @@ def save_results(path, target, frame, sources, prior, fit, events, overwrite):
                             sources=sources,
                             catalog=prior,
                             binary_fit=fit,
+                            orbit_search=orbits,
                             events=events,
                         ),
                         indent=2,

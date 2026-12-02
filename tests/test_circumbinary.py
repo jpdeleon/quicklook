@@ -74,6 +74,7 @@ def test_single_target_cli_writes_independent_reductions(everest_file, tmp_path)
         frame = pd.read_csv(bundle.open("lightcurve.csv"))
         assert bundle.read("eclipses.png").startswith(b"\x89PNG")
         assert bundle.read("events/0001.png").startswith(b"\x89PNG")
+        assert "hypotheses" in output["orbit_search"]
         assert output["binary_fit"]["eclipse_timings"]
         assert bundle.read("lightcurve.png").startswith(b"\x89PNG")
     assert abs(output["binary_fit"]["period_days"] - 4) < 0.005
