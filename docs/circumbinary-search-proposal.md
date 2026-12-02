@@ -2,11 +2,31 @@
 
 Add an opt-in `--circumbinary-search` flag to `ql run`. A planet orbiting an eclipsing binary can transit either moving star. Even when the planet's orbital period is well constrained, its transit times, depths, and durations can vary. The proposed flag selects a dedicated search immediately after light-curve loading, before generic detrending or the periodic transit search.
 
-Example invocation once implemented:
+## Single-target usage
+
+The first implementation fits a shared eccentric binary orbit and measures individual events. Install the `precession` extra for `batman`. Supply a catalog CSV with one matching target row to initialize the binary ephemeris, or let the search estimate it by box least squares. Use full BJD (TDB) for `epoch_bjd` and days for `period_days`. Optional starting values are `secondary_phase`, `eccentricity`, `omega_deg`, `inclination_deg`, `radius_sum_over_a`, `radius_ratio` (B/A), and `flux_ratio` (B/A). Additional source and uncertainty columns are retained as provenance. The fit currently uses these values as starting estimates.
+
+```csv
+target,period_days,epoch_bjd,source
+KIC8572936,27.79578193,2454979.72301,Welsh et al. 2012 binary ephemeris
+```
+
+```bash
+ql run --name KIC8572936 --circumbinary-search --eb-catalog binaries.csv --lc-file q4.fits --lc-file q5.fits --save
+ql run --name "EPIC 219394517" --circumbinary-search --pipeline EVEREST --sector 7 --save
+```
+
+For K2, `--sector` selects the campaign. Archive retrieval defaults to the latest matching segment. Use `--sector all` or an explicit segment list and select a single cadence with `--exptime` in seconds if products overlap. EVEREST v2 supplies corrected flux (`FCOR`), raw comparison photometry (`FRAW`), and raw measurement errors (`FRAW_ERR`). The input preserves flags marking outliers and transits excluded from the EVEREST fit. [EVEREST product documentation](https://luger.dev/everest/fitsfiles.html)
+
+With `--save`, the result is a single `<target>_circumbinary.zip` containing the fit and event list (`search.json`), quality-selected photometry, model, residuals and independently masked reduction (`lightcurve.csv`), and an overview plot. Event epochs use full BJD TDB, durations use days, and depths are fractional. Each chunk is searched twice with the same single-event detector, on the binary-subtracted flux and on independently flattened flux with eclipses masked. Masked-pass windows crossing a masked cadence are discarded. Closest centers within half the shorter duration are paired one-to-one. The top-level event measurements use the residual fit when available. `primary_pass` identifies that measurement and `masked_detection` stores the masked fit when available. Inspect eclipse overlap, comparison-window coverage, and raw versus corrected depths when vetting events. The orbit-linking and survey validation steps below remain planned.
+
+For TESS SPOC archive photometry:
 
 ```bash
 ql run --name TOI-1338 --circumbinary-search --save
 ```
+
+The [validation report](circumbinary-validation.md) records recovery on known planets, injection and false-alarm tests, and pixel-level vetting of the catalog pilot.
 
 ## Search and outputs
 
@@ -14,7 +34,7 @@ ql run --name TOI-1338 --circumbinary-search --save
 
 2. **Fit the detached binary.** Use one eccentric Keplerian orbit for both eclipses. Jointly fit the period, primary epoch, inclination, scaled sum of radii, radius ratio, and eccentricity components. These set the conjunction times and projected velocities, including unequal eclipse durations. Evaluate two limb-darkened `batman` occultations, swapping the visible background star and occulter at secondary eclipse. If their visible fractions are `v_A` and `v_B` and the out-of-eclipse flux ratio is `L = F_B/F_A`, the binary flux is `(v_A + L v_B)/(1 + L)`. Include aperture dilution where known and integrate over each exposure. Share the geometry across segments, fit segment baselines, and use flux ratios appropriate to each passband. With the shape fixed, measure individual eclipse time shifts and uncertainties. This extends the existing circular-shape binary precession fitter. [Quicklook binary model](../quicklook/precession_eb.py)
 
-3. **Search and check the residuals.** Save the original flux, binary model, and flattened residuals. Independently mask primary and secondary eclipse windows in the original observations and flatten the remaining flux. Scan the model-subtracted residuals for dips across a range of durations. For each event, compare original photometry and both reductions, recording coverage in each. A masked interval carries no evidence for or against a dip. Flag features that recur at binary ingress or egress. Record event time, duration, depth, uncertainties, signal-to-noise ratio, and binary phase.
+3. **Search and check the residuals.** Save the original flux, binary model, and flattened residuals. Independently mask primary and secondary eclipse windows in the original observations and flatten the remaining flux. Scan both reductions for dips across a range of durations. For each event, compare original photometry and both reductions, recording coverage in each. A masked interval carries no evidence for or against a dip. Flag features that recur at binary ingress or egress. Record event time, duration, depth, uncertainties, signal-to-noise ratio, and binary phase.
 
 4. **Link events.** Scan trial planet periods and conjunction epochs for the initial coplanar search. Use a measured or trial stellar mass ratio to place each star around the barycenter. Score timing and duration agreement with crossings of either star, allowing two crossings during one conjunction. Penalize a missing event only where coverage and sensitivity support detection. Retain isolated dips, alternative host assignments, and period aliases.
 
