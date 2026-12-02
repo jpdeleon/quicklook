@@ -28,6 +28,7 @@ def catalog_row(path, target):
         "secondary_phase",
         "radius_sum_over_a",
         "radius_ratio",
+        "mass_ratio",
         "inclination_deg",
         "eccentricity",
         "omega_deg",

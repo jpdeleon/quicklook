@@ -467,6 +467,7 @@ def run(
         from tempfile import TemporaryDirectory
         from quicklook.cli.ql import sanitize_target_name
         from quicklook.circumbinary import search, save_results
+        from quicklook.circumbinary_orbits import link_events
         from quicklook.circumbinary_io import archive_files, catalog_row, identifier, read_curves
 
         supported = {
@@ -520,13 +521,16 @@ def run(
                 }:
                     raise ValueError(f"FITS target {sources[0]['target']} differs from {name}")
             binary, events = search(frame, sources, prior)
+            orbits = link_events(frame, binary, events, prior)
             typer.echo(
                 f"{target}: binary period {binary['period_days']:.7f} d, "
-                f"{len(events)} candidate events"
+                f"{len(events)} candidate events, {len(orbits['hypotheses'])} orbit hypotheses"
             )
             if save:
                 output = Path(outdir) / f"{target}_circumbinary.zip"
-                save_results(output, target, frame, sources, prior, binary, events, overwrite)
+                save_results(
+                    output, target, frame, sources, prior, binary, events, overwrite, orbits=orbits
+                )
                 typer.echo(str(output))
         except (OSError, ValueError, InvalidInputError, ImportError) as exc:
             raise typer.BadParameter(str(exc)) from exc
