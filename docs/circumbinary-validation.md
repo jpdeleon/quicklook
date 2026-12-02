@@ -51,11 +51,24 @@ EPIC 212173112 was held out of initial development and had five sham triggers, a
 
 TIC 140659980 was selected as the next TIC under the pilot selection rule before inspecting its photometry. On that fresh target the revised search recovered four 6-ppt, three-hour injections and missed all eight-hour injections. Its nulls produced four out-of-eclipse triggers across two of eight realizations. This is too little evidence to estimate a survey-wide false-positive rate. In particular, clean-looking dips outside stellar eclipses still require independent source checks.
 
-The benchmark uses only two example times per duration and placement class. Recovery fractions vary substantially by target. The cap of five events per chunk can be occupied by stellar residuals, as seen in the unmodified K2 controls. Before scaling the survey, measure whether searching the independent eclipse-masked reduction as a second detection pass improves sensitivity on fresh targets, while retaining the subtracted branch for dips near eclipse.
+## Independent eclipse-masked search
+
+The two-pass search runs the same detector separately on each reduction, with the original thresholds and a limit of five events per pass per chunk. A masked-pass event must have an eclipse-free fitted window. The residual pass can still recover events that overlap stellar eclipses. Each injected trial is compared with the unmodified light curve searched in the same mode. The table counts distinct recovered injections and distinct null triggers after pairing coincident events.
+
+| Target | Residual recoveries / 24 | Two-pass recoveries / 24 | Residual false triggers / 8 curves | Two-pass false triggers / 8 curves |
+| --- | ---: | ---: | ---: | ---: |
+| EPIC 219394517 | 17 | 18 | 0 | 0 |
+| EPIC 212173112 | 1 | 4 | 7 | 7 |
+| TIC 140659980 | 4 | 7 | 4 | 4 |
+| TIC 144000467 | 0 | 0 | 0 | 0 |
+
+At search revision `2c88577`, the independent pass added seven recoveries across the four targets. Every residual-pass recovery was retained, and the 32 simulated null light curves produced the same 11 distinct false triggers. The first three rows replay the identical injection windows and null realizations used above. TIC 144000467 was the next eligible TIC under the pilot selection rule and was selected before inspecting its sector 1 photometry. Each target contributes only two distinct centers per duration and placement class. The fresh target yielded zero recoveries even at the highest tested depth of 6 ppt. These results do not establish survey-wide completeness.
+
+Kepler-34 and Kepler-35 retain the same event lists by center, including the same three and two published windows. TOI-1338 gains a 2.7-hour masked-only event at BTJD 1471.557 (S/N 9.1), outside the two covered reference windows. Its origin is unverified. The sector 6 published transit is still missed. The five-target catalog pilot retains the single displaced TIC 92349924 event, leaving the vetted shortlist empty.
 
 ## Reproduction
 
-The results bundle contains the selected catalog rows, source-product checksums, event lists, per-injection matches, simulated null events, and the empty machine-readable shortlist. The JSON files are grouped by fitter commit. [Results bundle](data/circumbinary-validation.zip) · [Benchmark script](../scripts/benchmark_circumbinary.py)
+The results bundle contains the selected catalog rows, source-product checksums, event lists, per-injection matches, simulated null events, and the empty machine-readable shortlist. The original JSON files are grouped by fitter commit. The `two-pass/` directory contains the paired-search benchmarks, catalog-pilot and known-planet events, and the new TESS prior. [Results bundle](data/circumbinary-validation.zip) · [Benchmark script](../scripts/benchmark_circumbinary.py)
 
 Use Quicklook with the precession extra installed and the matching fitter revision. For the original fitter, use the benchmark script from this report against an editable installation at `e5b04b9`. Download the K2 products for EPIC 219394517 (campaign 7) and EPIC 212173112 (campaign 5), or the TESS-SPOC sector 1 product for TIC 140659980. The TESS run takes the catalog row from the results bundle. [EVEREST archive](https://stdatu.stsci.edu/hlsp/everest) · [TESS-SPOC archive](https://archive.stsci.edu/hlsp/tess-spoc)
 
