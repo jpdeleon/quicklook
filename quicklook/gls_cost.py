@@ -14,8 +14,11 @@ longer, 10-60 min bins keep it).
 from __future__ import annotations
 
 import numpy as np
+from loguru import logger
 
-GLS_OVERSAMPLING = 10
+from quicklook.gls_prep import GLS_DEFAULT_OFAC, bin_for_gls, capped_oversampling
+
+GLS_OVERSAMPLING = GLS_DEFAULT_OFAC
 # Frequencies kept after reducing the oversampling (about 200 d of spot coherence).
 GLS_MAX_FREQUENCIES = 20_000
 # Points x frequencies above which the search is limited (about 30 s).
@@ -27,26 +30,6 @@ def _n_frequencies(span: float, pbeg: float, pend: float, ofac: float) -> float:
     return (1 / pbeg - 1 / pend) * span * ofac
 
 
-def _bin_series(data: np.ndarray, width: float) -> np.ndarray:
-    """Mean time and flux per ``width`` bin; errors become errors of the mean.
-
-    Non-finite points are dropped (they would turn every power value into NaN).
-    """
-    good = np.isfinite(data).all(axis=0)
-    t, flux = data[0][good], data[1][good]
-    index = np.floor((t - t.min()) / width).astype(int)
-    count = np.bincount(index)
-    kept = count > 0
-    n = count[kept]
-    rows = [
-        np.bincount(index, t)[kept] / n,
-        np.bincount(index, flux)[kept] / n,
-    ]
-    if len(data) == 3:
-        rows.append(np.sqrt(np.bincount(index, data[2][good] ** 2)[kept]) / n)
-    return np.array(rows)
-
-
 def limit_gls_cost(
     data: np.ndarray,
     pbeg: float,
@@ -56,11 +39,22 @@ def limit_gls_cost(
     max_frequencies: float = GLS_MAX_FREQUENCIES,
     max_work: float = GLS_MAX_WORK,
 ) -> tuple[np.ndarray, float]:
-    """Return ``(data, ofac)`` to give ``Gls`` so the search fits ``max_work``.
+    """Return ``(data, ofac)`` to give ``Gls`` for the target work budget.
 
     ``data`` rows are time, flux and optionally flux error. The input is returned
     as is when the full search is already within budget.
     """
+    good = np.isfinite(data[:2]).all(axis=0)
+    if len(data) == 3:
+        valid_error = np.isfinite(data[2]) & (data[2] > 0)
+        if np.any(good & valid_error):
+            good &= valid_error
+        else:
+            data = data[:2]
+    if not np.all(good):
+        data = data[:, good]
+    if data.shape[1] < 2:
+        return data, ofac
     time = data[0]
     span = float(np.nanmax(time) - np.nanmin(time))
     if span <= 0 or pend <= pbeg:
@@ -69,19 +63,24 @@ def limit_gls_cost(
         return data, ofac
 
     per_unit_ofac = _n_frequencies(span, pbeg, pend, 1.0)
-    ofac = max(1.0, min(ofac, max_frequencies / per_unit_ofac))
+    ofac = capped_oversampling(pbeg, pend, span, ofac, max_frequencies)
     n_frequencies = per_unit_ofac * ofac
     if data.shape[1] * n_frequencies <= max_work:
         return data, ofac
 
-    cadence = float(np.median(np.diff(np.sort(time))))
     binned = data
     for width in GLS_BIN_STEPS_D:
-        if cadence >= width:  # binning would not shrink the series
-            continue
-        binned = _bin_series(data, width)
+        time_bin, flux_bin, error_bin = bin_for_gls(*data, width=width)
+        rows = [time_bin, flux_bin] if error_bin is None else [time_bin, flux_bin, error_bin]
+        binned = np.array(rows)
         if binned.shape[1] * n_frequencies <= max_work:
             break
+    work = binned.shape[1] * n_frequencies
+    if work > max_work:
+        logger.warning(
+            f"GLS needs about {work:.3g} point-frequency evaluations (budget {max_work:.3g}) "
+            "after frequency reduction and binning up to 60 minutes."
+        )
     return binned, ofac
 
 

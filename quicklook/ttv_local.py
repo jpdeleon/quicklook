@@ -337,6 +337,10 @@ def stacked_duration_map(t, f, period, t0, epochs, sigma, keep=None, duration_hi
 
 def _injection_errors(t, f, period, t0, duration, depth, sigma, avoid, offsets, n_inj, rng):
     """Inject at random phases away from ``avoid`` and return |recovered - injected| arrays."""
+    pad = half_window(duration) + offsets[-1]
+    if pad + duration / 2 >= period / 2:
+        # Even the opposite orbital phase overlaps the real transit window.
+        return np.empty(0), np.empty(0)
     single, stack = [], []
     for _ in range(n_inj * 4):
         if len(stack) >= n_inj:
@@ -345,7 +349,7 @@ def _injection_errors(t, f, period, t0, duration, depth, sigma, avoid, offsets, 
         epochs = [
             n
             for n in covered_epochs(t, period, t0p)
-            if not avoid(t0p + n * period, half_window(duration) + offsets[-1])
+            if not avoid(t0p + n * period, pad)
         ]
         if not epochs:
             continue

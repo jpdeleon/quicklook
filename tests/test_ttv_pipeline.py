@@ -33,11 +33,12 @@ def _lc(shifts, period=PERIOD, t0=T0, dur=DUR, depth=DEPTH, span=None, seed=1):
     return LightCurve(time=t, flux=f, flux_err=np.full_like(f, NOISE))
 
 
-def _ql(shifts=None, sde=20.0, enabled=True):
+def _ql(shifts=None, sde=20.0, enabled=True, window=None):
     shifts = np.zeros(N_TRANSITS) if shifts is None else shifts
     ql = TessQuickLook.__new__(TessQuickLook)
     ql.verbose = False
     ql.ttv_search = enabled
+    ql.ttv_window = window
     ql.single_event_search = False
     ql.flat_lc = ql.raw_lc = _lc(shifts)
     ql.exofop_data = {}
@@ -218,6 +219,18 @@ def test_ttv_summary_rows():
     assert rows["TTV amplitude"].endswith("min")
 
 
+def test_ttv_window_widens_the_search_and_records_the_snr_cut():
+    large = 0.5 * np.where(np.arange(N_TRANSITS) % 2, 1, -1)
+    default, wide = _ql(large), _ql(large, window=6)
+    default.run_ttv_search()
+    wide.run_ttv_search()
+    assert default.tls_results["n_ttv_transits"] < N_TRANSITS
+    r = wide.tls_results
+    assert r["n_ttv_transits"] == N_TRANSITS and r["ttv_detected"] is True
+    assert r["ttv_delta"] == pytest.approx(6 * DUR)
+    assert r["ttv_snr_min"] > default.tls_results["ttv_snr_min"] == pytest.approx(3.0)
+
+
 # --- CLI / GUI / summary-table wiring -------------------------------------------------
 
 
@@ -230,6 +243,19 @@ def test_cli_passes_ttv_search(flag, expected):
     with patch("quicklook.tql.TessQuickLook") as ql:
         CliRunner().invoke(app, ["run", "--name", "TOI-1234", "--sector", "5", "--save"] + flag)
     assert ql.call_args.kwargs["ttv_search"] is expected
+
+
+@pytest.mark.parametrize("flag, expected", [([], None), (["--ttv-window", "6"], 6.0)])
+def test_cli_passes_ttv_window(flag, expected):
+    from typer.testing import CliRunner
+
+    from quicklook.cli.app import app
+
+    with patch("quicklook.tql.TessQuickLook") as ql:
+        CliRunner().invoke(
+            app, ["run", "--name", "TOI-1234", "--sector", "5", "--save", "--ttv-search"] + flag
+        )
+    assert ql.call_args.kwargs["ttv_window"] == expected
 
 
 def test_cli_each_sector_helper_forwards_ttv_search():

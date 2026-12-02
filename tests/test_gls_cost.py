@@ -119,3 +119,14 @@ def test_limited_search_recovers_the_same_rotation_period():
     assert full.best["P"] == pytest.approx(P_ROT, rel=0.02)
     assert limited.best["P"] == pytest.approx(full.best["P"], rel=0.01)
     assert limited.best["amp"] == pytest.approx(full.best["amp"], rel=0.05)
+
+
+@pytest.mark.unit
+def test_work_above_budget_is_reported(monkeypatch):
+    warnings = []
+    monkeypatch.setattr(gls_cost.logger, "warning", warnings.append)
+    t = np.arange(0, 3000, 1 / 48)
+    out, ofac = limit_gls_cost(np.array([t, np.ones_like(t)]), 0.1, 2940)
+    assert out.shape[1] * _n_frequencies(3000, ofac) > gls_cost.GLS_MAX_WORK
+    assert len(warnings) == 1
+    assert "budget" in warnings[0]

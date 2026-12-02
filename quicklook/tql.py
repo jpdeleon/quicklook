@@ -402,6 +402,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         neighbor_check: bool = True,
         single_event_search: bool = False,
         ttv_search: bool = False,
+        ttv_window: float | None = None,
         precession_search: bool = False,
         precession_mode: str = "auto",
         window_t14_multiplier: float | None = None,
@@ -443,6 +444,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.max_planets = max_planets
         self.single_event_search = single_event_search
         self.ttv_search = ttv_search
+        self.ttv_window = ttv_window
         self.precession_search = precession_search
         self.precession_mode = precession_mode
         # Optional zero-arg callable polled inside the long TGLC ePSF loop;
@@ -1898,7 +1900,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
 
         The search spans ``Prot_search_limits``, not the TLS ``Porb_min``..
         ``Porb_max``, so ``--period-limits`` does not bias the rotation period.
-        ``period_max`` caps the search.
+        ``period_max`` caps the search. Long searches use adaptive binning and a reduced frequency grid.
         """
         masked_lc = self.raw_lc[~self.tmask]
         if len(masked_lc) < MIN_GLS_POINTS:
@@ -1908,21 +1910,12 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                 "running GLS on the unmasked light curve."
             )
             masked_lc = self.raw_lc
-        if self.pipeline == "pathos":
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                ]
-            )
-        else:
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                    np.asarray(masked_lc.flux_err.value, dtype=float),
-                ]
-            )
+        # PATHOS light curves carry no usable flux errors.
+        err = None if self.pipeline == "pathos" else masked_lc.flux_err.value
+        rows = [masked_lc.time.value, masked_lc.flux.value]
+        if err is not None:
+            rows.append(err)
+        data = np.asarray(rows, dtype=float)
         if self.verbose:
             msg = "Estimating rotation period using Generalized Lomb-Scargle (GLS) periodogram..."
             logger.info(msg)

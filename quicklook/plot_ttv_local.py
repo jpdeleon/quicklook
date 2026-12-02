@@ -91,6 +91,9 @@ def plot_ttv_diagnostics(result: LocalTTVResult, title: str = "") -> pl.Figure:
             + ", ".join(f"{c.single_sigma * MIN:.0f}" for c in cal)
             + " min"
         )
+    missing = len(result.calibration) - len(cal)
+    if missing:
+        sub += f"; formal single-transit errors in {missing} visit(s) without injection calibration"
     fig.suptitle(f"{title} TTV diagnostics\n{sub}", fontsize="large")
     return fig
 
