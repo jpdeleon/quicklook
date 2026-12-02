@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.15.0](https://github.com/jpdeleon/quicklook/compare/v1.14.0...v1.15.0) (2026-12-02)
+
+
+### Features
+
+* add --ttv-window to widen the per-transit TTV search ([1b06194](https://github.com/jpdeleon/quicklook/commit/1b06194fb1818524f5765bf1c36a9d51d7d86a24))
+* add --ttv-window to widen the per-transit TTV search ([cf36467](https://github.com/jpdeleon/quicklook/commit/cf364677a37e76a197faee0a8f66d95e30f47610))
+* add per-sector phase-folded figure for precession candidates ([932890a](https://github.com/jpdeleon/quicklook/commit/932890a6c2e0a7c5feaff92d5286e36b48aa601b))
+* hide sectors with uncertain b in the precession figure ([8eb0561](https://github.com/jpdeleon/quicklook/commit/8eb05612459f2678376827cf705feabc5fa955cf))
+* hide sectors with uncertain b in the precession figure ([f714cf9](https://github.com/jpdeleon/quicklook/commit/f714cf94e0ad13cf526a88705c81153d7ba13bfc))
+* per-sector phase-folded figure for precession candidates ([6a2508f](https://github.com/jpdeleon/quicklook/commit/6a2508f594bba575e144a57854a10f7b11618ee5))
+
+
+### Bug Fixes
+
+* correct the TLS transit duration for epochs in data gaps ([0e79d5e](https://github.com/jpdeleon/quicklook/commit/0e79d5e0eaa20666e1f32dc8988b551fb0a6ae62))
+* correct the TLS transit duration for epochs in data gaps ([de74461](https://github.com/jpdeleon/quicklook/commit/de74461f6490f704f5fd05d0348b1717bb8b3b31))
+* finalize the raw panel legend after single-event overlays ([963e7a3](https://github.com/jpdeleon/quicklook/commit/963e7a30b25ed96cd6adc0069ecd17967e230da3))
+* integrate adaptive GLS with weighted binning and report unavailable timing calibration ([c08d0aa](https://github.com/jpdeleon/quicklook/commit/c08d0aadc8ed1378d5866e426bb1daf388e649ac))
+* keep the GLS rotation search independent of --period-limits ([2748c7f](https://github.com/jpdeleon/quicklook/commit/2748c7ff53d73dcf2dc662843b605ea29327742f))
+* keep the legend of a broken-axis panel inside the figure ([8e15f43](https://github.com/jpdeleon/quicklook/commit/8e15f43b0d8f4bed0d4b664eb8831ce52c2aee42))
+* keep the shared offset constrained in timed precession sectors ([873fefa](https://github.com/jpdeleon/quicklook/commit/873fefa375a6c9b724bd7165f47c6654975c62f8))
+* normalize sector folds with the fitted baseline ([69a678f](https://github.com/jpdeleon/quicklook/commit/69a678f045238005c52dfd0754b5fe9e5dcc2d22))
+* pick the requested planet's ExoFOP ephemeris and allow a missing Gaia name ([efa43ba](https://github.com/jpdeleon/quicklook/commit/efa43ba9c992f40521c8d5defbf123c4a460727a))
+* preserve gap-corrected durations from TLS 2.0.2 and later ([f842d83](https://github.com/jpdeleon/quicklook/commit/f842d83a8b14c7c4ca9638696d498800aaf9e5a7))
+* reject TTV detections of transits with a median S/N below 10 ([3821639](https://github.com/jpdeleon/quicklook/commit/382163926d0c336d03a553b0b4300403186e2c74))
+* retire stale precession figures on report overwrite ([c9011cf](https://github.com/jpdeleon/quicklook/commit/c9011cfc2c2d46451d8c10a82c7bcf5cc3515446))
+* TTV follow-ups to [#73](https://github.com/jpdeleon/quicklook/issues/73) (long transits, GLS cost, S/N gate) ([4c35be3](https://github.com/jpdeleon/quicklook/commit/4c35be3886fd931c410ee01c0d730cd5fccf589a))
+* widen the local TTV duration grid for transits longer than 6 h ([a42eb34](https://github.com/jpdeleon/quicklook/commit/a42eb34349a5bab62bbaf4c39887e4299f70681c))
+
+
+### Performance Improvements
+
+* bin the light curve and cap the grid for the GLS rotation search ([670ad7e](https://github.com/jpdeleon/quicklook/commit/670ad7e341002e054149a22a21d9ea600969e16b))
+* bin the light curve and cap the grid for the GLS rotation search ([5a6808e](https://github.com/jpdeleon/quicklook/commit/5a6808eb0c2d9a2547ad337d9e709e37794b6ab6))
+* limit the cost of the rotation GLS on multi-year baselines ([d1ccc47](https://github.com/jpdeleon/quicklook/commit/d1ccc47878331ba3b600ac6cbcf94a2322eb870e))
+
 ## [1.14.0](https://github.com/jpdeleon/quicklook/compare/v1.13.0...v1.14.0) (2026-11-24)
 
 
