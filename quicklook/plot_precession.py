@@ -172,10 +172,27 @@ def plot_sector_folds(
     a changing ``b`` shows up as a changing transit shape rather than a shift.
     The last panel overlays every sector's model (coloured by time) to compare them.
     """
-    sectors = {
-        s.span.sector: s
-        for s in extract_sector_transits(time, flux, flux_err, spans, period, t0, duration)
-    }
+    # Windows are centred on the fitted offsets. The fit chose its windows from
+    # the first-pass times (untimed events at zero), so a few edge points can
+    # differ between the plot and the fit; the shape and centring are the same.
+    offsets = {fit.sector: dict(fit.epoch_offsets) for fit in result.sector_fits}
+    sectors = {}
+    time, flux = np.asarray(time), np.asarray(flux)
+    for span in spans:
+        sel = (time >= span.tmin) & (time <= span.tmax)
+        err = None if flux_err is None else np.asarray(flux_err)[sel]
+        data = extract_sector_transits(
+            time[sel],
+            flux[sel],
+            err,
+            [span],
+            period,
+            t0,
+            duration,
+            timing_offsets=offsets.get(span.sector),
+        )
+        if data:
+            sectors[span.sector] = data[0]
     fits = [f for f in result.sector_fits if f.sector in sectors]
     if not fits:
         fig, ax = pl.subplots(figsize=(5, 3))
@@ -195,6 +212,10 @@ def plot_sector_folds(
         data = sectors[fit.sector]
         t0_eff = t0 + fit.dt0
         ph = ((data.time - t0_eff + 0.5 * period) % period - 0.5 * period) * 24.0
+        if fit.epoch_offsets:
+            epochs = np.rint((data.time - t0) / period)
+            for epoch, offset in fit.epoch_offsets:
+                ph[epochs == epoch] += (fit.dt0 - offset) * 24
         norm = data.flux / fit.baseline
         ax.plot(ph, norm, ".", ms=2, color="0.75", rasterized=True)
         n_bins = max(int(np.sqrt(ph.size)), FOLD_BIN_POINTS)

@@ -170,7 +170,19 @@ class PrecessionMixin:
             logger.info(f"Precession search: eclipsing-binary branch (P = {period:.6f} d)")
             return self._finish_precession(search_eb_precession(*data))
         self.precession_a_rs_prior = self._precession_a_rs_prior(period)
-        result = search_precession(*data, a_rs_prior=self.precession_a_rs_prior)
+        offsets = {}
+        if (
+            getattr(self, "ttv_search", False)
+            and self.ttv_source in ("tls", "custom")
+            and self._ttv_input_ephem == ephem
+        ):
+            for transit in self.ttv_times:
+                offset = transit.tc - (t0 + transit.epoch * period)
+                if np.isfinite(transit.tc_err) and transit.tc_err > 0 and abs(offset) < period / 4:
+                    offsets[transit.epoch] = offset
+        result = search_precession(
+            *data, a_rs_prior=self.precession_a_rs_prior, timing_offsets=offsets
+        )
         return self._finish_precession(result)
 
     def resolve_precession_mode(self) -> str:
@@ -230,6 +242,13 @@ class PrecessionMixin:
                 values[f"precession_eb_{name}"] = float(value)
         else:
             scalars, arrays = _SCALAR_FIELDS, _SECTOR_ARRAY_FIELDS
+            centers = [
+                (f.sector, epoch, offset)
+                for f in r.sector_fits
+                for epoch, offset in f.epoch_offsets
+            ]
+            for i, key in enumerate(("sector", "epoch", "offset")):
+                values[f"precession_timing_{key}"] = np.array([row[i] for row in centers])
             values["precession_a_rs_prior"] = bool(self.precession_a_rs_prior is not None)
         for name in scalars:
             values[f"precession_{name}"] = float(getattr(r, name))
