@@ -10,16 +10,23 @@ ql run --name TOI-1338 --circumbinary-search --save
 
 ## Search and outputs
 
-1. Estimate the binary period and fit the primary and secondary eclipses separately. Fit the secondary eclipse phase to accommodate eccentric binaries. Measure individual eclipse times, subtract the binary light-curve model, and retain the original flux and cadence quality flags.
-2. Search the residuals for individual dips over a range of durations. Record midtime, duration, depth, signal-to-noise ratio, measurement uncertainties, and binary phase. Flag events near eclipse edges for inspection against the original flux.
-3. Rank trial planet periods and conjunction epochs by how well the detected events fit transit windows for either star, using the fitted binary geometry. Account for observing gaps and ambiguous host-star assignments. Report competing period aliases and retain individual events when the data cannot constrain a period.
-4. With `--save`, write the event table and a diagnostic figure showing the annotated light curve, transit close-ups, folded primary and secondary eclipses, and observed-minus-calculated eclipse times for each star.
+1. **Prepare the photometry and binary priors.** Read a versioned catalog row keyed by TIC or KIC. Convert the primary eclipse epoch to the light curve’s time system and retain the source, uncertainty, and component convention for each measurement. Use the period and epoch to predict eclipse windows, then refine them on the observed data. Optional priors include eccentricity components, inclination, fractional radii, passband flux ratio, and mass ratio. Where an ephemeris is missing, seed it with a box least squares search and check for a half-period alias. Preserve exposure lengths, flux errors, quality flags, and gaps.
+
+2. **Fit the detached binary.** Use one eccentric Keplerian orbit for both eclipses. Jointly fit the period, primary epoch, inclination, scaled sum of radii, radius ratio, and eccentricity components. These set the conjunction times and projected velocities, including unequal eclipse durations. Evaluate two limb-darkened `batman` occultations, swapping the visible background star and occulter at secondary eclipse. If their visible fractions are `v_A` and `v_B` and the out-of-eclipse flux ratio is `L = F_B/F_A`, the binary flux is `(v_A + L v_B)/(1 + L)`. Include aperture dilution where known and integrate over each exposure. Share the geometry across segments, fit segment baselines, and use flux ratios appropriate to each passband. With the shape fixed, measure individual eclipse time shifts and uncertainties. This extends the existing circular-shape binary precession fitter. [Quicklook binary model](../quicklook/precession_eb.py)
+
+3. **Search and check the residuals.** Save the original flux, binary model, and flattened residuals. Independently mask primary and secondary eclipse windows in the original observations and flatten the remaining flux. Scan the model-subtracted residuals for dips across a range of durations. For each event, compare original photometry and both reductions, recording coverage in each. A masked interval carries no evidence for or against a dip. Flag features that recur at binary ingress or egress. Record event time, duration, depth, uncertainties, signal-to-noise ratio, and binary phase.
+
+4. **Link events.** Scan trial planet periods and conjunction epochs for the initial coplanar search. Use a measured or trial stellar mass ratio to place each star around the barycenter. Score timing and duration agreement with crossings of either star, allowing two crossings during one conjunction. Penalize a missing event only where coverage and sensitivity support detection. Retain isolated dips, alternative host assignments, and period aliases.
+
+5. **Save the evidence.** With `--save`, write machine-readable event measurements, orbit rankings, binary-fit parameters, both reductions, and coverage flags. Plot the annotated light curve, original and residual transit close-ups, folded stellar eclipses with their fits, and observed-minus-calculated eclipse times with uncertainties.
 
 ## Reproduction benchmark
 
 Use the original Kepler photometry and the discovery baseline for Kepler-34 (KIC 8572936) and Kepler-35 (KIC 9837578). The benchmark needs a Kepler light-curve input path into the same search used for TESS. Withhold published planet ephemerides and event times during the search.
 
 Compare the recovered events with the three transits in Figure 1 and four in Figure 2. Match detections one-to-one to published events and report timing offsets, missed events, and unmatched detections. Inspect the transit close-ups and eclipse timing residuals against the corresponding photometric panels. The radial-velocity panels and photodynamical model curves require spectroscopy and a joint dynamical fit. [Welsh et al. (2012), Figures 1–2](https://arxiv.org/pdf/1204.3955#page=9) · [Quicklook issue #75](https://github.com/jpdeleon/quicklook/issues/75)
+
+Before surveying new targets, freeze search thresholds and include TOI-1338 as a TESS control. Inject transits before eclipse removal, including near ingress and egress, and measure recovery and false alarms. The catalog survey, vetting, and ranked candidate shortlist are tracked in [issue #80](https://github.com/jpdeleon/quicklook/issues/80).
 
 ## Reference output figures
 
