@@ -32,6 +32,7 @@ from quicklook.ttv import (
     fit_transit_times,
     inflate_errors,
     red_noise_beta,
+    snr_threshold,
     ttv_mask,
     ttv_statistics,
 )
@@ -71,6 +72,7 @@ class TTVMixin:
     ttv_stats: Optional[TTVStats] = None
     ttv_source: str = ""
     ttv_delta: float = np.nan
+    ttv_snr_min: float = np.nan
     ttv_beta: float = 1.0
     ttv_period_match: Optional[bool] = None  # None: no catalogue period to compare
     ttv_rotation_alias: Optional[bool] = None  # None: no rotation period
@@ -158,7 +160,8 @@ class TTVMixin:
     def _fit_and_store(self, time, flux, period, t0, duration, source):
         period, t0, duration = float(period), float(t0), float(duration)
         self._ttv_input_ephem = (period, t0, duration)
-        self.ttv_delta = default_delta(period, duration)
+        self.ttv_delta = default_delta(period, duration, getattr(self, "ttv_window", None))
+        self.ttv_snr_min = snr_threshold(self.ttv_delta, duration)
         times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)
         # White-noise errors understate the O-C scatter of active stars.
         self.ttv_beta = red_noise_beta(time, flux, period, t0, duration)
@@ -379,6 +382,7 @@ class TTVMixin:
             "ttv_period": eph.period if eph else np.nan,
             "ttv_t0": eph.t0 if eph else np.nan,
             "ttv_delta": float(self.ttv_delta),
+            "ttv_snr_min": float(self.ttv_snr_min),
             "ttv_beta": float(self.ttv_beta),
             "ttv_oc": np.asarray(stats.oc if stats else [], dtype=float),
             "ttv_n_cycle_solutions": len(self.ttv_cycle_solutions),
