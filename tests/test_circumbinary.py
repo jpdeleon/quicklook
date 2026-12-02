@@ -77,3 +77,32 @@ def test_single_target_cli_writes_independent_reductions(everest_file, tmp_path)
     assert any(abs(event["t0"] - 2454843.3) < 0.1 for event in output["events"])
     assert frame.loc[frame.eclipse_mask, "masked_flat_flux"].isna().all()
     assert frame.loc[~frame.eclipse_mask, "masked_flat_flux"].notna().any()
+
+
+def test_joint_fit_recovers_shallow_eclipses_from_grazing_seed():
+    pytest.importorskip("batman")
+    from quicklook.circumbinary import fit_binary, phase_distance
+
+    epoch = 2458000.0
+    time = epoch + np.arange(0, 24, 0.02)
+    phase = (time - epoch) / 4
+    flux = 1 - 0.004 * np.exp(-((phase_distance(phase, 0) / 0.009) ** 2))
+    flux -= 0.003 * np.exp(-((phase_distance(phase, 0.49) / 0.009) ** 2))
+    error = np.full(len(time), 0.00015)
+    flux += np.random.default_rng(91).normal(0, error)
+    model, fit = fit_binary(
+        time,
+        flux,
+        error,
+        np.full(len(time), 0.02),
+        {
+            "epoch_bjd": epoch,
+            "period_days": 4,
+            "secondary_phase": 0.49,
+            "inclination_deg": 75,
+            "radius_ratio": 0.95,
+        },
+    )
+    assert abs(fit["period_days"] - 4) < 0.01
+    for center in [0, 0.49]:
+        assert model[abs(phase_distance(phase, center)) < 0.012].min() < 0.998

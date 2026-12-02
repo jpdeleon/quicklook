@@ -105,8 +105,16 @@ def fit_binary(time, flux, error, exposure, prior):
             )
         return models
 
+    def inclination(rsum, impact, ecc, omega):
+        # Impact is the projected center separation at primary conjunction in
+        # units of R_A + R_B. Values below one keep an eclipsing solution.
+        cos_i = impact * rsum * (1 + ecc * np.sin(np.radians(omega))) / (1 - ecc**2)
+        return np.degrees(np.arccos(np.clip(cos_i, 0, 1)))
+
     def evaluate(theta, models, size):
-        dt, dp, rsum, k, inc, ecc, omega, light = theta
+        dt, dp, periastron_fill, k, impact, ecc, omega, light = theta
+        rsum = periastron_fill * (1 - ecc)
+        inc = inclination(rsum, impact, ecc, omega)
         params.per, params.ecc, params.inc = period + dp, ecc, inc
         result = np.empty(size)
         for group, model in models:
@@ -131,26 +139,39 @@ def fit_binary(time, flux, error, exposure, prior):
     esin = (widths[1] - widths[0]) / sum(widths)
     duration = max(widths) * period
     dp_limit = min(0.1 * period, duration / max(1, np.ptp(time) / period))
-    lower = [-duration, -dp_limit, 0.005, 0.05, 65, 0, -360, 0.001]
-    upper = [duration, dp_limit, 0.65, 5, 90, 0.94, 360, 100]
+    lower = [-duration, -dp_limit, 0.001, 0.05, 0, 0, -360, 0.001]
+    upper = [duration, dp_limit, 0.999, 5, 0.999, 0.94, 360, 100]
+    rsum = np.clip(prior.get("radius_sum_over_a", np.pi * np.mean(widths)), lower[2], upper[2])
+    ecc = np.clip(prior.get("eccentricity", np.hypot(ecos, esin)), lower[5], upper[5])
+    omega = prior.get("omega_deg", np.degrees(np.arctan2(esin, ecos)))
+    cos_inc = np.cos(np.radians(prior.get("inclination_deg", 89)))
+    impact = cos_inc * (1 - ecc**2) / (rsum * (1 + ecc * np.sin(np.radians(omega))))
+    # Start inside both eclipse chords, including when catalog inclination
+    # and photometric radius estimates come from different solutions.
+    esin_seed = ecc * np.sin(np.radians(omega))
+    initial_limit = 0.85 * min(1.0, (1 - esin_seed) / (1 + esin_seed))
     x0 = [
         0,
         0,
-        prior.get("radius_sum_over_a", np.pi * np.mean(widths)),
+        rsum / (1 - ecc),
         prior.get("radius_ratio", np.sqrt(depths[0] * (1 + depths[1] / depths[0]))),
-        prior.get("inclination_deg", 89),
-        prior.get("eccentricity", np.hypot(ecos, esin)),
-        prior.get("omega_deg", np.degrees(np.arctan2(esin, ecos))),
+        min(impact, initial_limit),
+        ecc,
+        omega,
         prior.get("flux_ratio", depths[1] / depths[0]),
     ]
     starts = [x0]
-    if "radius_ratio" not in prior:
-        # Shallow eclipses may be grazing crossings of two similar stars.
-        grazing = x0.copy()
-        grazing[2] = min(0.5, 1.8 * x0[2])
-        grazing[3] = 0.95
-        grazing[4] = np.degrees(np.arccos(0.8 * grazing[2]))
-        starts.append(grazing)
+    # A shallow pair of eclipses can be produced by grazing, similarly bright
+    # stars. Near contact the overlapping disk area scales with penetration
+    # to the 3/2 power. Seed that solution independently of uncertain widths.
+    grazing = x0.copy()
+    grazing[3] = prior.get("radius_ratio", 0.95)
+    grazing[4] = np.clip(1 - (max(depths) / 0.6) ** (2 / 3), 0.1, 0.97)
+    grazing[5] = min(abs(ecos), 0.9)
+    grazing[6] = 0 if ecos >= 0 else 180
+    chord = np.sqrt(1 - grazing[4] ** 2)
+    grazing[2] = np.pi * np.mean(widths) / (chord * (1 - grazing[5]))
+    starts.append(grazing)
     fits = []
     for start in starts:
         initial = np.clip(start, np.array(lower) + 1e-7, np.array(upper) - 1e-7)
@@ -161,6 +182,7 @@ def fit_binary(time, flux, error, exposure, prior):
             x_scale="jac",
             loss="soft_l1",
             f_scale=5,
+            ftol=1e-6,
             max_nfev=250,
         )
         if solution.success:
@@ -168,10 +190,10 @@ def fit_binary(time, flux, error, exposure, prior):
     if not fits:
         raise ValueError("Binary fit did not converge")
     solution = min(fits, key=lambda result: result.cost)
-    dt, dp, rsum, k, inc, ecc, omega, light = solution.x
+    dt, dp, periastron_fill, k, impact, ecc, omega, light = solution.x
+    rsum = periastron_fill * (1 - ecc)
+    inc = inclination(rsum, impact, ecc, omega)
     curve = evaluate(solution.x, evaluators(t, exposure), len(t))
-    if rsum >= 1 - ecc:
-        raise ValueError("Fitted stars overlap at periastron; detached model is unsuitable")
     if 1 - np.min(curve) < 3 * np.median(error):
         raise ValueError("No resolved binary eclipse in the fitted model")
     return curve, dict(
