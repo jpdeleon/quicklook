@@ -106,3 +106,31 @@ def test_joint_fit_recovers_shallow_eclipses_from_grazing_seed():
     assert abs(fit["period_days"] - 4) < 0.01
     for center in [0, 0.49]:
         assert model[abs(phase_distance(phase, center)) < 0.012].min() < 0.998
+
+
+def test_chunk_detections_pair_once_and_reject_mask_crossing(monkeypatch):
+    from types import SimpleNamespace
+
+    from quicklook import circumbinary
+
+    time = np.arange(20.0)
+    eclipse = time == 15
+    residual = np.ones_like(time)
+    independent = np.where(eclipse, np.nan, residual)
+
+    def event(t0):
+        return SimpleNamespace(t0=t0, duration=2.0)
+
+    def search(t, flux):
+        np.testing.assert_array_equal(t, time)
+        centers = [3, 15] if flux is residual else [2.4, 3.1, 9, 15.5]
+        return SimpleNamespace(events=[event(t0) for t0 in centers])
+
+    monkeypatch.setattr(circumbinary, "single_event_search", search)
+    candidates = list(circumbinary.chunk_detections(time, residual, independent, eclipse))
+    assert [(e.t0, primary, m.t0 if m else None) for e, primary, m in candidates] == [
+        (3, "residual", 3.1),
+        (15, "residual", None),
+        (2.4, "masked", 2.4),
+        (9, "masked", 9),
+    ]

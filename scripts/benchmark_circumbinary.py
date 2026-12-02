@@ -110,6 +110,10 @@ def benchmark(path, seed, repeats, catalog=None):
                     sham_match=bool(old),
                     matched=detected,
                     new_recovery=bool(detected) and not old,
+                    residual_only_recovery=(
+                        any(e["primary_pass"] == "residual" for e in detected)
+                        and not any(e["primary_pass"] == "residual" for e in old)
+                    ),
                     triggers=len(events),
                 )
             )

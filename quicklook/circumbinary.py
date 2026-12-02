@@ -216,6 +216,35 @@ def local_depth(values, inside, flank):
     return float(1 - np.median(core) / np.median(baseline))
 
 
+def chunk_detections(time, residual, independent, eclipse):
+    """Pair detections within a chunk, keeping residual timings when available."""
+    residual_events = single_event_search(time, residual).events
+    masked_events = []
+    for event in single_event_search(time, independent).events:
+        inside = abs(time - event.t0) <= event.duration / 2
+        if inside.any() and not eclipse[inside].any():
+            masked_events.append(event)
+
+    # Require each center to fall within the other event's transit window.
+    pairs = sorted(
+        (abs(r.t0 - m.t0), i, j)
+        for i, r in enumerate(residual_events)
+        for j, m in enumerate(masked_events)
+        if abs(r.t0 - m.t0) <= min(r.duration, m.duration) / 2
+    )
+    paired = {}
+    used = set()
+    for _, i, j in pairs:
+        if i not in paired and j not in used:
+            paired[i] = j
+            used.add(j)
+    for i, event in enumerate(residual_events):
+        yield event, "residual", masked_events[paired[i]] if i in paired else None
+    for j, event in enumerate(masked_events):
+        if j not in used:
+            yield event, "masked", event
+
+
 def search(frame, sources, prior):
     time = frame.time.to_numpy()
     flux = frame.flux.to_numpy()
@@ -278,7 +307,9 @@ def search(frame, sources, prior):
         independent, _ = detrend(time[idx], flux[idx], window=3.0, mask=mask[idx])
         independent[mask[idx]] = np.nan
         comparison[idx] = independent
-        for event in single_event_search(time[idx], residual[idx]).events:
+        for event, primary, masked in chunk_detections(
+            time[idx], residual[idx], independent, mask[idx]
+        ):
             inside = abs(time[idx] - event.t0) <= event.duration / 2
             # Independent depth checks use the event window and its adjacent
             # baseline. Missing coverage is explicit in the JSON product.
@@ -289,6 +320,8 @@ def search(frame, sources, prior):
             events.append(
                 dict(
                     **asdict(event),
+                    primary_pass=primary,
+                    masked_detection=asdict(masked) if masked is not None else None,
                     raw_depth=local_depth(frame.raw_flux.to_numpy()[idx], inside, flank),
                     comparison_depth=local_depth(independent, inside, flank),
                     binary_phase=((event.t0 - fit["epoch_bjd"]) / fit["period_days"]) % 1,
