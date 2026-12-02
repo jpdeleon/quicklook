@@ -30,6 +30,7 @@ import lightkurve as lk
 from quicklook import h5io
 from quicklook.notch_locor import notch_flatten, locor_flatten
 from quicklook.long_period import default_period_ceiling, epoch_check, needs_standard_fallback
+from quicklook.tls_duration import correct_tls_duration
 from quicklook.broken_axis import finish_broken_axes
 from quicklook.single_event_pipeline import SingleEventMixin
 from quicklook.ttv_pipeline import TTVMixin
@@ -1585,7 +1586,14 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         Used both for the primary detection (on the full flattened light
         curve) and for every iterative re-search (on the transit-masked
         remainder), so threads/priors settings are applied consistently.
+        The reported duration is corrected for epochs that fall in data gaps
+        (``quicklook.tls_duration``); TLS's own value is kept as
+        ``duration_tls_raw``.
         """
+        return correct_tls_duration(self._tls_power_search(lc, period_min, period_max))
+
+    def _tls_power_search(self, lc, period_min=None, period_max=None):
+        """TLS ``power()`` on ``lc``, with the extended-range fallbacks."""
         time = lc.time.value
         flux, flux_err = lc.flux.value, self._tls_flux_err(lc)
         span = float(np.ptp(time))
