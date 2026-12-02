@@ -43,6 +43,7 @@ from quicklook.utils import (
     TESS_pix_scale,
 )
 from quicklook.gls import Gls
+from quicklook.gls_prep import bin_for_gls, capped_oversampling
 from quicklook.plot import (
     _get_frac_depth,
     use_style,
@@ -1898,7 +1899,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
 
         The search spans ``Prot_search_limits``, not the TLS ``Porb_min``..
         ``Porb_max``, so ``--period-limits`` does not bias the rotation period.
-        ``period_max`` caps the search.
+        ``period_max`` caps the search. The light curve is binned to 30 min and
+        the frequency grid capped (``quicklook.gls_prep``) so that stitched
+        multi-year light curves take seconds, not hours.
         """
         masked_lc = self.raw_lc[~self.tmask]
         if len(masked_lc) < MIN_GLS_POINTS:
@@ -1908,27 +1911,17 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                 "running GLS on the unmasked light curve."
             )
             masked_lc = self.raw_lc
-        if self.pipeline == "pathos":
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                ]
-            )
-        else:
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                    np.asarray(masked_lc.flux_err.value, dtype=float),
-                ]
-            )
+        # PATHOS light curves carry no usable flux errors.
+        err = None if self.pipeline == "pathos" else masked_lc.flux_err.value
+        time, flux, err = bin_for_gls(masked_lc.time.value, masked_lc.flux.value, err)
+        data = [time, flux] if err is None else [time, flux, err]
         if self.verbose:
             msg = "Estimating rotation period using Generalized Lomb-Scargle (GLS) periodogram..."
             logger.info(msg)
         pbeg, pmax = self.Prot_search_limits
         pend = pmax if period_max is None else min(pmax, period_max)
-        return Gls(data, Pbeg=pbeg, Pend=pend, verbose=self.verbose)
+        ofac = capped_oversampling(pbeg, pend, float(np.ptp(time)) if time.size else 0.0)
+        return Gls(data, Pbeg=pbeg, Pend=pend, ofac=ofac, verbose=self.verbose)
 
     def flatten_raw_lc(self):
         """

@@ -48,7 +48,7 @@ The raw PDCSAP (or SAP) flux from the TESS pipeline, shown in blue. The red line
 
 **Panel 2: Lomb-Scargle periodogram**
 
-The Generalized Lomb-Scargle (GLS) periodogram of the raw light curve (with known transits masked). The peak corresponds to the stellar rotation period. High peaks indicate active or variable stars. The periodogram method can be changed to standard Lomb-Scargle (`ls`) or Box Least Squares (`bls`).
+The Generalized Lomb-Scargle (GLS) periodogram of the raw light curve (with known transits masked). The peak corresponds to the stellar rotation period. High peaks indicate active or variable stars. The periodogram method can be changed to standard Lomb-Scargle (`ls`) or Box Least Squares (`bls`). To stay fast on stitched multi-sector light curves, the GLS runs on the light curve averaged into 30-min bins, and the frequency grid is capped at 50,000 points by lowering the oversampling (never below one point per independent frequency); single-sector grids keep the default 10× oversampling.
 
 **Panel 3: Phase-folded rotation**
 
