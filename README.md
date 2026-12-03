@@ -15,11 +15,11 @@ Although `quicklook` is optimized to find transiting exoplanets, it can also det
 - **Multi-pipeline support** -- SPOC, TESS-SPOC, QLP, CDIPS, PATHOS, TGLC, TASOC, T16
 - **Flux / light-curve type** -- PDCSAP or SAP for SPOC; aperture or PSF photometry for TGLC, with an automatic best-quality default
 - **Automated detrending** -- biweight, cosine, median, GP, and other [wotan](https://github.com/hippke/wotan) methods with dynamic rotation-aware ($P_{\text{rot}}$) window tuning and adaptive spline density, plus a built-in **Notch** and **LOCoR** filter (Rizzuto et al. 2017) that preserve transit shape via a windowed BIC test / rotation-cycle combination instead of dividing it out
-- **Stellar rotation** -- Generalized Lomb-Scargle (GLS) periodogram
-- **Transit detection & vetting** -- Transit Least Squares (TLS) periodogram with advanced vetting flags (depth variance ratio, duration consistency, secondary eclipse SDE, and iterative multi-planet search)
+- **Stellar rotation** -- Generalized Lomb-Scargle (GLS) periodogram, with adaptive frequency sampling and binning for expensive multi-sector searches
+- **Transit detection & vetting** -- Transit Least Squares (TLS) periodogram with advanced vetting flags (depth variance ratio, duration consistency, secondary eclipse SDE, and iterative multi-planet search); quicklook corrects gap-biased transit durations from TLS versions older than 2.0.2
 - **Single-transit search** -- optional search for individual transits that TLS cannot find, with a red-noise-aware box search, a BIC test against step/ramp systematics, its own wider detrending window that is re-fitted with detected events masked, a period lower limit, duotransit pairing with ranked period aliases, and a `none`/`mono`/`duo`/`periodic` classification ([docs](docs/single-transit.md))
-- **TTV search** -- optional per-transit timing fits (free mid-time, depth and duration), an O−C diagram with a robust χ² test against a linear ephemeris, masking at the fitted times in the iterative search, red-noise (β) inflation of the timing errors, vetting against catalogue periods and the stellar rotation period, cycle-count alternatives across sector gaps, chaining of three or more single events, and diagnostic figures (`*_ttv.png`, `*_ttv_transits.png`) from local-baseline timing on the raw flux with injection-calibrated errors, which still work on spotted young stars where TLS fails ([docs](docs/ttv-search.md))
-- **Precession search** -- optional per-sector transit-shape fits (joint `pizzetti` fit with shared a/Rs and limb darkening, free b, Rp/Rs, mid-time and baseline per sector), static/linear/quadratic b(t) models compared by BIC, a candidate test (|db/dt| >= 3σ, ΔBIC >= 2, T14 trend opposite to b), flags for dilution changes (CROWDSAP), mixed cadence, per-sector T0 shifts, the b–Rp/Rs grazing degeneracy (blocking when Rp/Rs also trends) and short baselines, derived di/dt and years until the transit disappears, a `*_precession.png` figure (sectors with a `b` uncertainty above ±1 are not drawn), and, for a candidate, a `*_precession_folds.png` figure with the phase-folded transit of each sector. An eclipsing-binary branch (`--precession-mode eb`, or auto from SIMBAD) fits the inner-binary inclination per sector with a two-star eclipse model, checks it against the measured depth trend, and gives an upper limit on the triple's nodal precession period ([docs](docs/precession-search.md))
+- **TTV search** -- optional per-transit timing fits (free mid-time, depth and duration), an O−C diagram with a robust χ² test against a linear ephemeris, masking at the fitted times in the iterative search, red-noise (β) inflation of the timing errors, vetting against catalogue periods and the stellar rotation period, cycle-count alternatives across sector gaps, a widened search window for large TTVs (`--ttv-window`), chaining of three or more single events, and diagnostic figures (`*_ttv.png`, `*_ttv_transits.png`) from local-baseline timing on the raw flux with injection-calibrated errors, which still work on spotted young stars where TLS fails ([docs](docs/ttv-search.md))
+- **Precession search** -- optional per-sector transit-shape fits (joint `pizzetti` fit with shared a/Rs and limb darkening, free b, Rp/Rs, mid-time and baseline per sector; with `--ttv-search`, each timed transit gets its own refitted mid-time), static/linear/quadratic b(t) models compared by BIC, a candidate test (|db/dt| >= 3σ, ΔBIC >= 2, T14 trend opposite to b), flags for dilution changes (CROWDSAP), mixed cadence, per-sector T0 shifts, the b–Rp/Rs grazing degeneracy (blocking when Rp/Rs also trends) and short baselines, derived di/dt and years until the transit disappears, a `*_precession.png` figure (sectors with a `b` uncertainty above ±1 are not drawn), and, for a candidate, a `*_precession_folds.png` figure with the phase-folded transit of each sector. An eclipsing-binary branch (`--precession-mode eb`, or auto from SIMBAD) fits the inner-binary inclination per sector with a two-star eclipse model, checks it against the measured depth trend, and gives an upper limit on the triple's nodal precession period ([docs](docs/precession-search.md))
 - **Broken time axes** -- in every layout (periodic, TTV, mono, duo), light-curve panels of multi-sector data are split at gaps longer than 10 d into one equal-width sub-axes per sector, so each sector stays readable
 - **Neighbor check** -- Gaia source overlay on cached archival sky images, with optional nearby SIMBAD object labels
 - **Batch processing** -- `--each-sector` mode, GNU parallel support, and candidate ranking tools
@@ -112,12 +112,19 @@ ql run --name WASP-21 --save --verbose
 # Specific sector and pipeline
 ql run --name TOI-125.01 --sector 2 --pipeline qlp
 
+# For depth measurements, biweight defaults to 5 × the catalog or custom transit duration.
+# For a blind period search on a young star with a duration estimate, try 3×.
+ql run --name TOI-125.01 --sector 2 --window-t14-multiplier 3
+
+# Experimental young-star preset
+ql run --name TOI-125.01 --sector 2 --adaptive
+
 # Custom detrending
 ql run --name TOI-125.01 --flatten-method cosine --window-length 0.3
 
-# Notch filter (window length in days) or LOCoR (window-length is the
-# rotation period in days; leave it unset to estimate it via GLS)
+# For a young star with no duration estimate, try notch with a fixed 0.5-day window.
 ql run --name TOI-125.01 --flatten-method notch --window-length 0.5
+# LOCoR estimates the rotation period via GLS when the window is omitted.
 ql run --name TOI-125.01 --flatten-method locor
 
 # Restrict TLS period search range
@@ -180,6 +187,20 @@ ql run --name TOI-125.01 --pipeline tglc --fluxtype psf --show-simbad --save
 
 > **Note:** Old-style `-save` / `-verbose` flags and the standalone
 > `read_tls` / `rank_tls` commands still work via automatic redirect.
+For exploratory single-sector young-star runs, `--adaptive` uses a fixed 0.5-day
+notch filter when the catalog or custom ephemeris lacks a positive finite T14.
+With a usable T14 it uses biweight at 5 × T14, switching to 3 × T14 when an
+unmasked GLS period is at most 5 days and the hourly flux variability is at
+least 0.5% (95th–5th percentile range divided by the median). An unreliable GLS
+estimate keeps 5×. Supplying `--flatten-method`, `--window-length` or
+`--window-t14-multiplier` bypasses the preset. TLS results record the resolved
+method, window in days and `adaptive_reason`.
+
+On nine held-out young hosts, this rule recovered 38.3% of periods versus
+40.1% for fixed 3× and 34.4% for fixed 5×. Median depth retention was 98.2%
+(95% interval 92.3–100.0%). The rule missed the benchmark's joint validation
+criteria and is opt-in.
+
 > Underscore flags (`--flatten_method`) are interchangeable with hyphens
 > (`--flatten-method`). On headless Linux systems, `--save` is required
 > (the CLI detects missing `$DISPLAY` and exits early unless `--save` is set).

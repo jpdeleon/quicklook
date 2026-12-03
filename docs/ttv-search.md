@@ -22,6 +22,11 @@ connects it to the pipeline:
    the rotation period and the fits would time starspots. (`--mask-ephem` cuts
    those transits out, so it disables this; a catalogue TFOP ephemeris does
    not take over from TLS.) Otherwise it is the TLS period, T0 and duration.
+   TLS versions older than 2.0.2 convert its best-fit width to days by dividing by every epoch in the
+   baseline, including those in data gaps, so on stitched multi-year light
+   curves its duration comes out far too short (TOI-270 c: 0.11 h for a
+   1.66 h transit). quicklook rescales it by the fraction of epochs that have
+   data. TLS 2.0.2 and later handle gaps internally. Quicklook keeps TLS's value as `duration_tls_raw` in `*_tls.h5`.
    The TLS signal must count as periodic, as in the single-transit search
    (SDE ≥ 7 and at least 3 transits). Otherwise, if
    `--single-event-search` is also on, three or more single events are
@@ -29,12 +34,14 @@ connects it to the pipeline:
 2. **Per-transit fits.** Around each predicted time `T0 + n·P`, a trapezoid
    (ingress 15% of the duration) on a local linear baseline is fitted with a
    free mid-time within ±δ, a free depth and a free duration (0.5–2.5× the
-   TLS value). δ is one duration, capped at a quarter of the period. A coarse
+   TLS value). δ is one duration, capped at a quarter of the period;
+   `--ttv-window N` widens it to N durations, capped at 0.45 P (see
+   [Large TTVs](#large-ttvs)). A coarse
    grid over the mid-time is refined with `scipy.optimize.least_squares`. The
    timing error comes from the Jacobian, scaled up by the reduced χ² when the
    local scatter exceeds white noise. An epoch is skipped if it has less than
    half the expected cadences in transit or within one duration on either
-   side, if its depth SNR is below 3, if the fit is pinned at ±δ, or if its
+   side, if its depth SNR is below 3 (higher in a widened window), if the fit is pinned at ±δ, or if its
    timing error is not positive or exceeds δ. A singular fit covariance
    (for example long cadence with no point in ingress or egress) gives such
    errors, and a zero error would take infinite weight in the O−C fit.
@@ -65,8 +72,11 @@ connects it to the pipeline:
    are the loaded TFOP/custom ephemeris and every ExoFOP planet entry, ignoring
    TFOP's 0.1 d placeholders. It also requires that the timed period is not
    within 3% of 1, 2, 3, 1/2 or 1/3 times the rotation period (`Prot_gls`, else
-   `Prot_ls`). The summary panel and O−C title say "rejected (vetting)" when a
-   raw detection fails these checks.
+   `Prot_ls`). Finally the median per-transit S/N of the timed transits must be
+   at least 10 (`TTV_DETECTION_SNR_MIN`): fits to shallower transits wander, and
+   their quoted timing errors fall 4-10 times short of the scatter. The summary
+   panel and O−C title say "rejected (vetting)" when a raw detection fails these
+   checks.
 5. **Masking at fitted times.** The iterative re-search (`--iterative`)
    removes the primary's transits at their fitted times. Epochs without a fit
    keep the linear-ephemeris mask.
@@ -121,13 +131,16 @@ nothing to time. With `--ttv-search`, QuickLook therefore also times the
 transits on the **raw** (normalised) flux (`quicklook/ttv_local.py`):
 
 - Each transit is fitted with a trapezoid plus its own cubic baseline over
-  ±0.3 d. The baseline is projected out of each window, which equals the joint
-  least-squares fit.
+  ±0.3 d (±1.2 transit durations for transits longer than 6 h). The baseline is
+  projected out of each window, which equals the joint least-squares fit.
 - The ephemeris is the timed one (custom, TLS or chain) when at least 3
   transits were fitted. Otherwise it is the TOI ephemeris or `--custom-ephem` (skipped with
   `--mask-ephem`, which cuts those transits out).
 - A grid over (duration, common offset) of all transits stacked checks the
-  ephemeris and sets the duration.
+  ephemeris and sets the duration. The grid runs from 0.75 to 6 h and extends
+  (to at most 16 h or P/4) to twice the duration estimate, and while its best
+  duration sits on the last row, so transits of 8-9 h are not forced to fit a
+  shorter box.
 - Visits are blocks of data separated by more than 5 d (usually sectors).
   Each visit gets one mean offset, and each transit its own, scanned over
   ±6 h (capped at P/4).
@@ -189,11 +202,12 @@ These fields are added to `*_tls.h5`:
 |-------|-------------|
 | `ttv_search` | `True` |
 | `ttv_source` | `tls`, `chain`, or empty if nothing was timed |
-| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias) |
+| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias, median per-transit S/N ≥ 10) |
 | `ttv_detected_raw` | TTVs significant by both p-values, before vetting |
 | `ttv_beta` | Red-noise factor applied to every `ttv_tc_errs` (≥ 1) |
 | `ttv_period_match` | Timed period within 1% of a catalogue period (`None` if none is known) |
 | `ttv_rotation_alias` | Timed period aliases the rotation period (`None` if unknown) |
+| `ttv_snr_median`, `ttv_low_snr` | Median per-transit S/N of the timed transits, and whether it is below 10 (`None` if nothing was timed) |
 | `ttv_amplitude`, `ttv_rms` | Half the O−C peak-to-peak and the O−C RMS (days) |
 | `ttv_pvalue`, `ttv_pvalue_robust` | χ² p-value of a linear ephemeris, and the same without the worst transit |
 | `n_ttv_transits` | Number of fitted transits |
@@ -233,3 +247,28 @@ a candidate for follow-up, not a result.
   too.
 - Depth and duration are fitted per transit and stored, but not yet tested for
   variation.
+
+## Large TTVs
+
+The default ±1-duration window misses transits displaced by more than about
+one duration from the linear ephemeris, for example TOI-4504 c, whose TTVs
+reach ±2 d on an 83 d orbit with 7.5 h transits. `--ttv-window N` searches
+±N durations instead, capped at 0.45 P so that the windows of neighbouring
+transits never overlap:
+
+```bash
+ql run --name TOI-4504.01 --sector all --exptime 120 --ttv-search --ttv-window 7 --save
+```
+
+A wider window tries more mid-times, so noise dips pass a fixed SNR cut more
+often. The per-transit depth SNR cut therefore rises with the window width to
+keep the false-alarm probability per window equal to that of SNR 3 over ±1
+duration, counting one independent trial per duration (`snr_threshold`): about
+3.3 at ±3 durations, 3.5 at ±7 and 3.6 at ±10. In pure-noise simulations this
+keeps accepted false fits at 1–2% of epochs up to ±10 durations, where a fixed
+SNR 3 cut accepts 11%. The cut applied is saved as `ttv_snr_min` next to
+`ttv_delta`.
+
+A wider window cannot recover transits that are too shallow to detect one at
+a time (TOI-1408 c, for example, is 87 ppm deep). Those need a search that
+stacks transits along a non-linear ephemeris (QATS) or a photodynamical model.

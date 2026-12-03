@@ -32,6 +32,7 @@ from quicklook.ttv import (
     fit_transit_times,
     inflate_errors,
     red_noise_beta,
+    snr_threshold,
     ttv_mask,
     ttv_statistics,
 )
@@ -44,6 +45,10 @@ MIN_EPHEM_PERIOD = 0.3  # days; TFOP fills missing values with 0.1
 TTV_PERIOD_MATCH_TOL = 0.01  # timed period vs catalogue period (relative)
 ROTATION_ALIAS_TOL = 0.03  # same tolerance as tql's rotation_alias_risk
 ROTATION_ALIAS_HARMONICS = (1, 2, 3, 1 / 2, 1 / 3)
+# Median per-transit S/N below which a TTV detection is not trusted: fits to such shallow
+# transits wander and their quoted errors undershoot the scatter 4-10x. In the 392-TOI
+# batch 58 of 69 detections lie below it (TOI-2339.01 at 5.3, TOI-3970.01 at 4.3).
+TTV_DETECTION_SNR_MIN = 10.0
 _TTV_SOURCE_LABELS = {
     "tls": "TLS",
     "chain": "chained single events",
@@ -71,10 +76,12 @@ class TTVMixin:
     ttv_stats: Optional[TTVStats] = None
     ttv_source: str = ""
     ttv_delta: float = np.nan
+    ttv_snr_min: float = np.nan
     ttv_beta: float = 1.0
     ttv_period_match: Optional[bool] = None  # None: no catalogue period to compare
     ttv_rotation_alias: Optional[bool] = None  # None: no rotation period
     ttv_cycle_solutions: list = []
+    _ttv_input_ephem: Optional[tuple] = None
     _ttv_lc: Optional[tuple] = None  # (time, flux) the times were fitted on
     ttv_local: Optional[LocalTTVResult] = None
     ttv_injections: int = 10
@@ -156,7 +163,9 @@ class TTVMixin:
 
     def _fit_and_store(self, time, flux, period, t0, duration, source):
         period, t0, duration = float(period), float(t0), float(duration)
-        self.ttv_delta = default_delta(period, duration)
+        self._ttv_input_ephem = (period, t0, duration)
+        self.ttv_delta = default_delta(period, duration, getattr(self, "ttv_window", None))
+        self.ttv_snr_min = snr_threshold(self.ttv_delta, duration)
         times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)
         # White-noise errors understate the O-C scatter of active stars.
         self.ttv_beta = red_noise_beta(time, flux, period, t0, duration)
@@ -203,19 +212,27 @@ class TTVMixin:
             return None
         return prot if np.isfinite(prot) and prot > 0 else None
 
+    def _ttv_snr_median(self) -> float | None:
+        """Median S/N of the timed transits; None when none were timed."""
+        snrs = [tt.snr for tt in self.ttv_times if np.isfinite(tt.snr)]
+        return float(np.median(snrs)) if snrs else None
+
     def vet_ttv_detection(self) -> bool:
         """Final TTV verdict: raw detection, on a catalogue period, not rotation.
 
         Runs after the rotation period is known (from ``append_tls_results``).
         ``ttv_detected_raw`` keeps the statistical verdict; ``ttv_detected`` is
         False when the timed period matches no catalogue period (when there is
-        one) or aliases the stellar rotation period.
+        one), aliases the stellar rotation period, or rests on transits whose median
+        S/N is below ``TTV_DETECTION_SNR_MIN``.
         """
         stats = self.ttv_stats
         eph = getattr(stats, "ephemeris", None)
         raw = bool(stats.detected) if stats is not None else False
         period = eph.period if eph is not None else np.nan
         self.ttv_period_match = self.ttv_rotation_alias = None
+        snr_median = self._ttv_snr_median()
+        low_snr = None if snr_median is None else snr_median < TTV_DETECTION_SNR_MIN
         if np.isfinite(period):
             known = self._catalogue_periods()
             if known:
@@ -228,12 +245,19 @@ class TTVMixin:
                     abs(period - n * prot) <= ROTATION_ALIAS_TOL * n * prot
                     for n in ROTATION_ALIAS_HARMONICS
                 )
-        vetted = raw and self.ttv_period_match is not False and not self.ttv_rotation_alias
+        vetted = (
+            raw
+            and self.ttv_period_match is not False
+            and not self.ttv_rotation_alias
+            and not low_snr
+        )
         for key, val in (
             ("ttv_detected_raw", raw),
             ("ttv_detected", vetted),
             ("ttv_period_match", self.ttv_period_match),
             ("ttv_rotation_alias", self.ttv_rotation_alias),
+            ("ttv_low_snr", low_snr),
+            ("ttv_snr_median", snr_median),
         ):
             self.tls_results[key] = val
         if raw and not vetted:
@@ -242,6 +266,10 @@ class TTVMixin:
                 reasons.append("timed period matches no catalogue period")
             if self.ttv_rotation_alias:
                 reasons.append("timed period aliases the rotation period")
+            if low_snr:
+                reasons.append(
+                    f"median per-transit S/N {snr_median:.1f} is below {TTV_DETECTION_SNR_MIN:g}"
+                )
             logger.info(f"TTV vetting: detection rejected ({'; '.join(reasons)}).")
         return vetted
 
@@ -377,6 +405,7 @@ class TTVMixin:
             "ttv_period": eph.period if eph else np.nan,
             "ttv_t0": eph.t0 if eph else np.nan,
             "ttv_delta": float(self.ttv_delta),
+            "ttv_snr_min": float(self.ttv_snr_min),
             "ttv_beta": float(self.ttv_beta),
             "ttv_oc": np.asarray(stats.oc if stats else [], dtype=float),
             "ttv_n_cycle_solutions": len(self.ttv_cycle_solutions),

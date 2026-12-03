@@ -30,6 +30,7 @@ import lightkurve as lk
 from quicklook import h5io
 from quicklook.notch_locor import notch_flatten, locor_flatten
 from quicklook.long_period import default_period_ceiling, epoch_check, needs_standard_fallback
+from quicklook.tls_duration import correct_tls_duration
 from quicklook.broken_axis import finish_broken_axes
 from quicklook.single_event_pipeline import SingleEventMixin
 from quicklook.ttv_pipeline import TTVMixin
@@ -38,10 +39,12 @@ from quicklook.precession_pipeline import PrecessionMixin
 from quicklook.utils import (
     get_exofop_json,
     get_params_from_exofop,
+    planet_suffix,
     TESS_TIME_OFFSET,
     TESS_pix_scale,
 )
 from quicklook.gls import Gls
+from quicklook.gls_cost import limit_gls_cost
 from quicklook.plot import (
     _get_frac_depth,
     use_style,
@@ -81,6 +84,12 @@ NOTCH_LOCOR_METHODS = ("notch", "locor")
 LOCOR_MIN_CYCLES = 3
 # A GLS peak within this fraction of that cap is treated as trend-dominated.
 LOCOR_CAP_EDGE_FRAC = 0.95
+
+# Shortest period (d) searched by TLS and the GLS rotation search by default.
+DEFAULT_PERIOD_MIN = 0.1
+# Fewest out-of-transit points the GLS rotation search runs on; below this the
+# transit mask is ignored (a bad ephemeris can mask the whole light curve).
+MIN_GLS_POINTS = 100
 
 # Largest fraction of finite cadences allowed to be <= 0 before detrending.
 # wotan treats non-positive flux as masked; a window that is entirely
@@ -223,6 +232,34 @@ def _gls_period(gls_obj) -> float:
     return period
 
 
+def _adaptive_multiplier(lc):
+    """Apply the experimental young-host rule to unmasked, pre-flattening flux."""
+    t, y, e = (np.asarray(column.value, dtype=float) for column in (lc.time, lc.flux, lc.flux_err))
+    good = np.isfinite(t) & np.isfinite(y) & np.isfinite(e) & (y > 0) & (e > 0)
+    t, idx = np.unique(t[good], return_index=True)
+    if len(t) < 3 or np.ptp(t) / LOCOR_MIN_CYCLES <= 0.1:
+        return 5.0, "insufficient data for GLS"
+
+    y, e = y[good][idx], e[good][idx]
+    hourly = pd.Series(y).groupby(np.floor((t - t[0]) * 24)).median()
+    low, median, high = np.quantile(hourly, [0.05, 0.5, 0.95])
+    amplitude = 100 * (high - low) / median
+    if amplitude < 0.5:
+        return 5.0, f"hourly variability {amplitude:.3g}% below threshold"
+
+    cap = np.ptp(t) / LOCOR_MIN_CYCLES
+    try:
+        data, ofac = limit_gls_cost(np.array([t, y, e]), 0.1, cap)
+        period = _gls_period(Gls(data, Pbeg=0.1, Pend=cap, ofac=ofac, verbose=False))
+    except Exception as exc:  # Same GLS fallback policy as automatic LOCoR.
+        return 5.0, f"unusable GLS estimate ({exc})"
+    if period >= LOCOR_CAP_EDGE_FRAC * cap:
+        return 5.0, "GLS peak at search cap"
+    return (
+        3.0 if period <= 5.0 else 5.0
+    ), f"GLS {period:.4g} d, hourly variability {amplitude:.3g}%"
+
+
 def _check_positive_flux(flux) -> None:
     """Raise ValueError unless ``flux`` is positive enough to detrend.
 
@@ -334,7 +371,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         flux_type="pdcsap",
         exptime: float = None,
         pg_method: str = "gls",
-        flatten_method: str = "biweight",
+        flatten_method: str | None = None,
         gp_kernel: str = "periodic_auto",  # works if flatten_method=='gp'
         gp_kernel_size: float = 5,  # works if flatten_method=='gp'
         # bin_size : float = None, # useful for dense lc (exp<=120s)
@@ -366,9 +403,22 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         neighbor_check: bool = True,
         single_event_search: bool = False,
         ttv_search: bool = False,
+        ttv_window: float | None = None,
         precession_search: bool = False,
         precession_mode: str = "auto",
+        window_t14_multiplier: float | None = None,
+        adaptive: bool = False,
     ):
+        explicit_detrending = any(
+            x is not None for x in (flatten_method, window_length, window_t14_multiplier)
+        )
+        self.adaptive_reason = (
+            "explicit detrending option" if adaptive and explicit_detrending else None
+        )
+        if window_t14_multiplier is None:
+            window_t14_multiplier = 5.0
+        if not math.isfinite(window_t14_multiplier) or window_t14_multiplier <= 0:
+            raise InvalidInputError("window_t14_multiplier must be finite and positive")
         # start timer
         self.timer_start = timer()
         self.target_name = target_name
@@ -386,7 +436,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.sigma_clip_raw = sigma_clip_raw
         self.sigma_clip_flat = sigma_clip_flat
         self.quality_bitmask = quality_bitmask
-        self.flatten_method = flatten_method
+        self.flatten_method = "biweight" if flatten_method is None else flatten_method
         self.tls_use_threads = tls_use_threads
         self.use_star_priors = use_star_priors
         self.phase_xlim = phase_xlim
@@ -395,6 +445,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.max_planets = max_planets
         self.single_event_search = single_event_search
         self.ttv_search = ttv_search
+        self.ttv_window = ttv_window
         self.precession_search = precession_search
         self.precession_mode = precession_mode
         # Optional zero-arg callable polled inside the long TGLC ePSF loop;
@@ -419,7 +470,20 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.gp_kernel_size = gp_kernel_size
         self.edge_cutoff = edge_cutoff
 
-        if window_length is None and flatten_method == "locor":
+        if adaptive and not explicit_detrending:
+            duration = self.toi_dur[0] if self.toi_dur is not None else None
+            if duration is None or not np.isfinite(duration) or duration <= 0:
+                self.flatten_method = "notch"
+                window_length = 0.5
+                self.adaptive_reason = "no usable T14"
+            else:
+                multiplier, self.adaptive_reason = _adaptive_multiplier(self.raw_lc)
+                window_length = multiplier * duration
+            logger.info(
+                f"Adaptive detrending: {self.adaptive_reason}; {self.flatten_method}, {window_length:.4g} d"
+            )
+
+        if window_length is None and self.flatten_method == "locor":
             # window_length doubles as LOCoR's rotation period, which the
             # toi_dur/0.5 d heuristic below doesn't make sense for; defer to
             # the GLS-based period estimate computed in flatten_raw_lc().
@@ -427,11 +491,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.window_length = 0.0
         elif window_length is None:
             self._use_rotation_aware_window = True
-            self.window_length = (
-                self.toi_dur[0] * 3
-                if (self.toi_dur is not None) and (self.toi_dur[0] * 3 >= 0.1)
-                else 0.5
+            duration_window = (
+                self.toi_dur[0] * window_t14_multiplier if self.toi_dur is not None else 0.0
             )
+            self.window_length = duration_window if duration_window >= 0.1 else 0.5
         else:
             self._use_rotation_aware_window = False
             self.window_length = window_length
@@ -455,16 +518,19 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.tmask = self.get_transit_mask()
         self._check_cancel("before flattening light curve")
         # flatten_raw_lc() tunes LOCoR's period, the rotation-aware window and
-        # spline max_splines via init_gls(), which searches Porb_min..Porb_max.
-        # Set them from the raw baseline first; Porb_max is refined below from
-        # the flattened baseline (edge_cutoff may trim it) for the TLS search.
-        self.Porb_min = 0.1 if Porb_limits is None else Porb_limits[0]
+        # spline max_splines via init_gls(). The rotation search always spans
+        # the full default range: Porb_limits narrows only the transit search,
+        # otherwise the rotation period is forced into the orbital window and
+        # every TTV detection there looks like a rotation alias.
         raw_time = self.raw_lc.time.value
-        self.Porb_max = (
-            default_period_ceiling(np.nanmax(raw_time) - np.nanmin(raw_time), extend_period_ceiling)
-            if Porb_limits is None
-            else Porb_limits[1]
+        raw_ceiling = default_period_ceiling(
+            np.nanmax(raw_time) - np.nanmin(raw_time), extend_period_ceiling
         )
+        self.Prot_search_limits = (DEFAULT_PERIOD_MIN, raw_ceiling)
+        # Porb_max is refined below from the flattened baseline (edge_cutoff
+        # may trim it) for the TLS search.
+        self.Porb_min = DEFAULT_PERIOD_MIN if Porb_limits is None else Porb_limits[0]
+        self.Porb_max = raw_ceiling if Porb_limits is None else Porb_limits[1]
         # self.flat_lc, self.trend_lc = self.raw_lc.flatten(return_trend=True)
         self.flat_lc, self.trend_lc = self.flatten_raw_lc()
         self._check_cancel("after flattening light curve")
@@ -572,10 +638,15 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         if self.verbose:
             names_block = "\n".join(f"\t{n}" for n in self.star_names)
             logger.info(f"Catalog names:\n{names_block}")
-        self.gaia_name = self.star_names[
-            np.array([i[:4].lower() == "gaia" for i in self.star_names])
-        ][0]
-        self.gaiaid = int(self.gaia_name.split()[-1])
+        gaia_names = [n for n in self.star_names if n[:4].lower() == "gaia"]
+        if gaia_names:
+            self.gaia_name = gaia_names[0]
+            self.gaiaid = int(self.gaia_name.split()[-1])
+        else:
+            # e.g. TOI-7858 (KOI-959): ExoFOP lists no Gaia cross-match. The Gaia
+            # overlays then fall back to the brightest source as the target.
+            logger.warning("ExoFOP lists no Gaia name for this target; Gaia ID unset.")
+            self.gaia_name = self.gaiaid = None
         ra, dec = (
             self.exofop_data.get("coordinates")["ra"],
             self.exofop_data.get("coordinates")["dec"],
@@ -1358,8 +1429,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         if self.verbose:
             logger.info(f"Querying ephemeris for {self.target_name}:")
         try:
-            # Use TIC latest uploaded ephem as default
-            planet_params = get_params_from_exofop(self.exofop_data, "planet_parameters")
+            # Use the latest uploaded ephem of the requested planet (.01, .02, ...)
+            planet_params = get_params_from_exofop(
+                self.exofop_data, "planet_parameters", planet=planet_suffix(self.target_name)
+            )
         except (KeyError, TypeError, ValueError, IndexError) as e:
             logger.warning(f"Latest planet params unavailable ({e}); falling back to idx=1")
             planet_params = None
@@ -1514,7 +1587,14 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         Used both for the primary detection (on the full flattened light
         curve) and for every iterative re-search (on the transit-masked
         remainder), so threads/priors settings are applied consistently.
+        The reported duration is corrected for epochs that fall in data gaps
+        (``quicklook.tls_duration``); TLS's own value is kept as
+        ``duration_tls_raw``.
         """
+        return correct_tls_duration(self._tls_power_search(lc, period_min, period_max))
+
+    def _tls_power_search(self, lc, period_min=None, period_max=None):
+        """TLS ``power()`` on ``lc``, with the extended-range fallbacks."""
         time = lc.time.value
         flux, flux_err = lc.flux.value, self._tls_flux_err(lc)
         span = float(np.ptp(time))
@@ -1826,29 +1906,31 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
     def init_gls(self, period_max: float | None = None):
         """GLS periodogram of the transit-masked raw light curve.
 
-        ``period_max`` caps the search (default ``Porb_max``).
+        The search spans ``Prot_search_limits``, not the TLS ``Porb_min``..
+        ``Porb_max``, so ``--period-limits`` does not bias the rotation period.
+        ``period_max`` caps the search. Long searches use adaptive binning and a reduced frequency grid.
         """
         masked_lc = self.raw_lc[~self.tmask]
-        if self.pipeline == "pathos":
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                ]
+        if len(masked_lc) < MIN_GLS_POINTS:
+            # A bad ephemeris (e.g. a placeholder period) can mask everything.
+            logger.warning(
+                f"Transit mask leaves {len(masked_lc)} points; "
+                "running GLS on the unmasked light curve."
             )
-        else:
-            data = np.array(
-                [
-                    np.asarray(masked_lc.time.value, dtype=float),
-                    np.asarray(masked_lc.flux.value, dtype=float),
-                    np.asarray(masked_lc.flux_err.value, dtype=float),
-                ]
-            )
+            masked_lc = self.raw_lc
+        # PATHOS light curves carry no usable flux errors.
+        err = None if self.pipeline == "pathos" else masked_lc.flux_err.value
+        rows = [masked_lc.time.value, masked_lc.flux.value]
+        if err is not None:
+            rows.append(err)
+        data = np.asarray(rows, dtype=float)
         if self.verbose:
             msg = "Estimating rotation period using Generalized Lomb-Scargle (GLS) periodogram..."
             logger.info(msg)
-        pend = self.Porb_max if period_max is None else min(self.Porb_max, period_max)
-        return Gls(data, Pbeg=self.Porb_min, Pend=pend, verbose=self.verbose)
+        pbeg, pmax = self.Prot_search_limits
+        pend = pmax if period_max is None else min(pmax, period_max)
+        data, ofac = limit_gls_cost(data, pbeg, pend)
+        return Gls(data, Pbeg=pbeg, Pend=pend, ofac=ofac, verbose=self.verbose)
 
     def flatten_raw_lc(self):
         """
@@ -2502,7 +2584,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.tls_results["n_valid_transits"] = None
 
         # Append the Gaia ID, TIC ID, and TOI ID
-        self.tls_results["gaiaid"] = int(self.gaiaid)
+        self.tls_results["gaiaid"] = None if self.gaiaid is None else int(self.gaiaid)
         self.tls_results["ticid"] = int(self.ticid)
         self.tls_results["toiid"] = self.toiid
         self.tls_results["sector"] = self.sector
@@ -2510,6 +2592,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         # Append baseline model used to flatten raw flux
         self.tls_results["flatten_method"] = self.flatten_method
         self.tls_results["window_length"] = self.window_length
+        if getattr(self, "adaptive_reason", None) is not None:
+            self.tls_results["adaptive_reason"] = self.adaptive_reason
 
         # Iterative multi-planet search metadata: whether it was requested and,
         # if any additional candidates were found, their parameters and vetting

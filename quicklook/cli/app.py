@@ -286,6 +286,7 @@ app = typer.Typer(
 
 @app.command()
 def run(
+    ctx: typer.Context,
     name: str = typer.Option(..., "--name", help="Target name"),
     sector: str = typer.Option(
         "-1",
@@ -327,10 +328,10 @@ def run(
     quality_bitmask: str = typer.Option(
         "hard", "--quality-bitmask", help=f"Quality bitmask ({'/'.join(_BITMASK_CHOICES)})"
     ),
-    flatten_method: str = typer.Option(
-        "biweight",
+    flatten_method: Optional[str] = typer.Option(
+        None,
         "--flatten-method",
-        help=f"Flatten method ({'/'.join(sorted(_FLATTEN_CHOICES))})",
+        help=f"Flatten method (default: biweight; {'/'.join(sorted(_FLATTEN_CHOICES))})",
     ),
     gp_kernel: str = typer.Option(
         "periodic_auto", "--gp-kernel", help=f"Wotan GP kernel ({'/'.join(_GP_KERNEL_CHOICES)})"
@@ -341,6 +342,17 @@ def run(
     ),
     window_length: Optional[float] = typer.Option(
         None, "--window-length", help="Flatten window length (days); 0 = auto-optimize"
+    ),
+    adaptive: bool = typer.Option(
+        False,
+        "--adaptive",
+        help="Experimental young-star detrending preset; explicit detrending options take precedence.",
+    ),
+    window_t14_multiplier: Optional[float] = typer.Option(
+        None,
+        "--window-t14-multiplier",
+        help="Scale the known transit duration for detrending (default: 5). "
+        "An explicit --window-length takes precedence. LOCoR uses the rotation period.",
     ),
     edge_cutoff: float = typer.Option(0.1, "--edge-cutoff", help="Edge cutoff (days)"),
     sigma_clip_raw: Optional[Tuple[float, float]] = typer.Option(
@@ -393,6 +405,21 @@ def run(
         "--max-planets",
         help="Maximum number of planets to search for (default: until SDE < --min-sde-iterative)",
     ),
+    circumbinary_search: bool = typer.Option(
+        False,
+        "--circumbinary-search",
+        help="Search a detached eclipsing binary for individual transit candidates.",
+    ),
+    eb_catalog: Optional[str] = typer.Option(
+        None,
+        "--eb-catalog",
+        help="CSV of binary priors keyed by target (epoch_bjd in BJD TDB, period_days in days).",
+    ),
+    lc_file: Optional[list[str]] = typer.Option(
+        None,
+        "--lc-file",
+        help="Local Kepler, TESS SPOC or K2 EVEREST v2 FITS. Repeat for multiple segments.",
+    ),
     single_event_search: bool = typer.Option(
         False,
         "--single-event-search",
@@ -405,6 +432,14 @@ def run(
         help="Fit each transit of a periodic TLS signal (or of >=3 chained single events) "
         "on its own and test the O-C against a linear ephemeris for transit-timing "
         "variations; needs >=3 transits",
+    ),
+    ttv_window: float = typer.Option(
+        None,
+        "--ttv-window",
+        min=0.01,
+        help="With --ttv-search, search +-N transit durations around each predicted "
+        "time (default 1, capped at 0.25 P) for large TTVs; capped at 0.45 P, and the "
+        "per-transit SNR cut rises with the width to keep false fits rare",
     ),
     precession_search: bool = typer.Option(
         False,
@@ -427,6 +462,82 @@ def run(
 
         ql run --name TOI-1234 --sector 27 --save --verbose
     """
+    if circumbinary_search:
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from quicklook.cli.ql import sanitize_target_name
+        from quicklook.circumbinary import search, save_results
+        from quicklook.circumbinary_orbits import link_events
+        from quicklook.circumbinary_io import archive_files, catalog_row, identifier, read_curves
+
+        supported = {
+            "name",
+            "circumbinary_search",
+            "eb_catalog",
+            "lc_file",
+            "sector",
+            "sectors",
+            "pipeline",
+            "exptime",
+            "quality_bitmask",
+            "fluxtype",
+            "save",
+            "outdir",
+            "overwrite",
+        }
+        unused = [
+            key
+            for key in ctx.params
+            if key not in supported and ctx.get_parameter_source(key).name == "COMMANDLINE"
+        ]
+        if unused:
+            raise typer.BadParameter("Unsupported circumbinary options: " + ", ".join(unused))
+        fluxtype = _validate_choice(fluxtype, {"pdcsap", "sap"}, "fluxtype")
+        quality_bitmask = _validate_choice(quality_bitmask, _BITMASK_CHOICES, "quality_bitmask")
+        if sectors and sector != "-1":
+            raise typer.BadParameter("Choose --sector or --sectors")
+        if lc_file and (sectors or sector != "-1" or exptime is not None):
+            raise typer.BadParameter("Select local segments using --lc-file")
+        if not lc_file:
+            _validate_choice(pipeline, {"spoc", "tess-spoc", "everest"}, "pipeline")
+        try:
+            target = sanitize_target_name(name)
+            prior = catalog_row(eb_catalog, target)
+            with TemporaryDirectory() as temp:
+                files = lc_file or archive_files(
+                    name,
+                    pipeline,
+                    _parse_sectors(sectors) if sectors else _parse_sector(sector),
+                    exptime,
+                    temp,
+                )
+                frame, sources = read_curves(files, quality_bitmask, fluxtype)
+            if re.fullmatch(r"(tic|kic|epic)\d+", identifier(target)):
+                source = sources[0]
+                prefix = {"TESS": "tic", "Kepler": "kic", "K2": "epic"}[source["mission"]]
+                if identifier(target) not in {
+                    identifier(source["target"]),
+                    prefix + source["archive_id"],
+                }:
+                    raise ValueError(f"FITS target {sources[0]['target']} differs from {name}")
+            binary, events = search(frame, sources, prior)
+            orbits = link_events(frame, binary, events, prior)
+            typer.echo(
+                f"{target}: binary period {binary['period_days']:.7f} d, "
+                f"{len(events)} candidate events, {len(orbits['hypotheses'])} orbit hypotheses"
+            )
+            if save:
+                output = Path(outdir) / f"{target}_circumbinary.zip"
+                save_results(
+                    output, target, frame, sources, prior, binary, events, overwrite, orbits=orbits
+                )
+                typer.echo(str(output))
+        except (OSError, ValueError, InvalidInputError, ImportError) as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        return
+    if eb_catalog or lc_file:
+        raise typer.BadParameter("--eb-catalog and --lc-file require --circumbinary-search")
+
     from concurrent.futures import ProcessPoolExecutor, as_completed
     from quicklook.cli.ql import sanitize_target_name
     from quicklook.utils import get_available_pipelines, get_available_sectors
@@ -451,7 +562,8 @@ def run(
     _validate_choice(fluxtype, _FLUXTYPE_CHOICES, "fluxtype")
     pipeline_lower = _validate_choice(pipeline, _PIPELINE_CHOICES, "pipeline")
     _validate_choice(quality_bitmask, _BITMASK_CHOICES, "quality_bitmask")
-    _validate_choice(flatten_method, _FLATTEN_CHOICES, "flatten_method")
+    if flatten_method is not None:
+        flatten_method = _validate_choice(flatten_method, _FLATTEN_CHOICES, "flatten_method")
     _validate_choice(gp_kernel, _GP_KERNEL_CHOICES, "gp_kernel")
     _validate_choice(pg_method, _PG_CHOICES, "pg_method")
     precession_mode = _validate_choice(precession_mode, _PRECESSION_MODE_CHOICES, "precession_mode")
@@ -540,6 +652,8 @@ def run(
         gp_kernel=gp_kernel,
         gp_kernel_size=gp_kernel_size,
         window_length=window_length,
+        window_t14_multiplier=window_t14_multiplier,
+        adaptive=adaptive,
         sigma_clip_raw=sigma_clip_raw,
         sigma_clip_flat=sigma_clip_flat,
         Porb_limits=period_limits,
@@ -561,6 +675,7 @@ def run(
         extend_period_ceiling=extend_period_ceiling,
         single_event_search=single_event_search,
         ttv_search=ttv_search,
+        ttv_window=ttv_window,
         precession_search=precession_search,
         precession_mode=precession_mode,
     )

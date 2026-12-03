@@ -178,3 +178,44 @@ def test_get_params_handles_bad_idx_safely():
     info = {"planet_parameters": [{"per": 1.0}]}
     out = utils.get_params_from_exofop(info, name="planet_parameters", idx=99)
     assert out is None  # IndexError caught, logged, None returned
+
+
+# TOI-3713: the latest upload belongs to planet .02 and has no period.
+TOI3713_ROWS = [
+    {"name": "TIC 171160885.01", "pdate": "2024-08-22 10:08:01", "per": "10.4401778"},
+    {"name": "TIC 171160885.02", "pdate": "2026-11-07 12:03:49", "per": None},
+    {"name": "TIC 171160885.01", "pdate": "2026-05-21 06:35:53", "per": "10.440117"},
+]
+
+
+def test_get_params_picks_latest_row_of_the_requested_planet():
+    info = {"planet_parameters": TOI3713_ROWS}
+    out = utils.get_params_from_exofop(info, name="planet_parameters", planet="01")
+    assert out["name"].endswith(".01")
+    assert out["per"] == "10.440117"
+
+
+def test_get_params_skips_rows_without_a_period():
+    info = {"planet_parameters": TOI3713_ROWS}
+    out = utils.get_params_from_exofop(info, name="planet_parameters")
+    assert out["per"] == "10.440117"
+
+
+def test_get_params_keeps_a_periodless_planet_when_it_is_requested():
+    info = {"planet_parameters": TOI3713_ROWS}
+    out = utils.get_params_from_exofop(info, name="planet_parameters", planet="02")
+    assert out["name"].endswith(".02")
+
+
+def test_get_params_unknown_planet_falls_back_to_all_rows():
+    info = {"planet_parameters": TOI3713_ROWS}
+    out = utils.get_params_from_exofop(info, name="planet_parameters", planet="05")
+    assert out["per"] == "10.440117"
+
+
+@pytest.mark.parametrize(
+    ("name", "suffix"),
+    [("TOI-3713.01", "01"), ("TIC 171160885.02", "02"), ("TOI-3713", None), ("WASP-127", None)],
+)
+def test_planet_suffix(name, suffix):
+    assert utils.planet_suffix(name) == suffix
