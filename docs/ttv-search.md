@@ -352,3 +352,32 @@ sectors are only median-normalized before stitching: a single rotation GP,
 with one amplitude and one mean, models all three sectors, although the
 variability roughly doubles in sector 85. Dattilo et al. recover both planets
 with BLS on Notch/LOCoR-detrended data over 0.5-30 d.
+
+Giving each sector (`--gp-segment-gap 10`) or each orbit (`--gp-segment-gap 0.5`)
+its own GP filter and mean does not change this. b is again the second
+iterative candidate (5.6897 d, SDE 12.5), and c is not found with or without
+b masked. In every run the top candidates are seeded by a ramp of about
+13 ppt over the first ~2 h of sector 18 (BTJD 1790.66-1790.75), which neither
+the rotation GP nor the per-segment polynomial absorbs.
+
+Trimming 0.25 d from every edge of the data and of gaps longer than 1 d
+(`--edge-cutoff 0.25`) removes that ramp, and the blind search then recovers both
+planets:
+
+| Run (`--period-limits 0.1 50 --iterative --max-planets 3 --edge-cutoff 0.25`) | Candidate 1 | Candidate 2 | Candidate 3 |
+|---|---|---|---|
+| blind | **b** 5.6896 d, SDE 12.4 | 31.24 d, SDE 10.7 | **c** 8.5397 d, SDE 13.2 |
+| b masked (`--custom-ephem ... --mask-ephem`) | 25.99 d, SDE 10.8 | 32.44 d, SDE 12.1 | **c** 8.5397 d, SDE 11.9 |
+| b masked, `--gp-segment-gap 10` | 35.58 d, SDE 10.0 | 31.94 d, SDE 11.2 | **c** 8.5397 d, SDE 13.3 |
+
+c's TLS mid-time lands 3.5 h before the paper's T0 projected onto sector 18,
+consistent with its TTVs; its fold is 1.4 ppt deep against the paper's 1.9 ppt.
+The long-period candidates are not real: each folds a few residual edge or
+gap features.
+
+```shell
+ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-joint \
+  --period-limits 0.1 50 --iterative --max-planets 3 --edge-cutoff 0.25 --save
+```
+
+![TOI-6109 c recovered as the third iterative candidate with --edge-cutoff 0.25](img/ttv-gp-toi6109-edge-cutoff-c.png)

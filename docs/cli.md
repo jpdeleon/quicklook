@@ -38,9 +38,10 @@ ql run --name TARGET [options]
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--flatten-method METHOD` | `biweight` | Detrending method: any [wotan](https://github.com/hippke/wotan) method, `gp-joint` for simultaneous rotation-GP transit searches (supports `--ttv-search`, not combinable with `--precession-search`, `--window-length`, `--edge-cutoff`, `--sigma-clip-flat` or `--gp-kernel*`), or `notch`/`locor` (see [Notch and LOCoR](pipeline.md#notch-and-locor)) |
+| `--flatten-method METHOD` | `biweight` | Detrending method: any [wotan](https://github.com/hippke/wotan) method, `gp-joint` for simultaneous rotation-GP transit searches (supports `--ttv-search`, not combinable with `--precession-search`, `--window-length`, `--sigma-clip-flat` or `--gp-kernel*`), or `notch`/`locor` (see [Notch and LOCoR](pipeline.md#notch-and-locor)) |
 | `--window-length DAYS` | auto | Detrending window length in days (0 = auto-optimize); for `locor` this is the rotation period instead (0/unset = auto-estimate via GLS) |
-| `--edge-cutoff DAYS` | `0.1` | Cut this many days from each orbit edge |
+| `--edge-cutoff DAYS` | `0.1` (Wotan), none (gp-joint) | Cut this many days from each edge of the data and of every gap longer than 1 d; with `--flatten-method gp-joint`, trimming happens only when this is given |
+| `--gp-segment-gap DAYS` | none | With `--flatten-method gp-joint`: split the search at gaps longer than DAYS (e.g. `10` between sectors); each segment is normalized by its median and a quartic polynomial and gets its own GP filter and mean |
 | `--sigma-clip-raw LO HI` | `10 5` | Sigma clipping on raw light curve before flattening |
 | `--sigma-clip-flat LO HI` | none | Sigma clipping on flattened light curve |
 | `--gp-kernel KERNEL` | `periodic_auto` | GP kernel: `periodic_auto`, `periodic`, `squared_exp` |

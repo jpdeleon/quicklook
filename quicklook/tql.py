@@ -362,6 +362,34 @@ def _require_usable_flux(lc):
         )
 
 
+WOTAN_EDGE_CUTOFF = 0.1  # days trimmed from each segment edge by default (Wotan)
+
+
+def _resolve_edge_cutoff(edge_cutoff):
+    """(Wotan and single-event cutoff, gp-joint cutoff) in days.
+
+    The default (None) keeps 0.1 d for Wotan flattening and no trimming for the
+    joint GP search, which only trims when a cutoff is given explicitly.
+    """
+    if edge_cutoff is None:
+        return WOTAN_EDGE_CUTOFF, 0.0
+    valid = isinstance(edge_cutoff, (int, float)) and math.isfinite(edge_cutoff)
+    if not (valid and edge_cutoff >= 0):
+        raise InvalidInputError("edge_cutoff must be a finite, non-negative number of days")
+    return float(edge_cutoff), float(edge_cutoff)
+
+
+def _check_gp_segment_gap(gp_segment_gap, flatten_method):
+    """Validate ``gp_segment_gap``: a positive number of days, with gp-joint only."""
+    if gp_segment_gap is None:
+        return
+    if flatten_method != "gp-joint":
+        raise InvalidInputError("gp_segment_gap applies only to flatten_method='gp-joint'")
+    valid = isinstance(gp_segment_gap, (int, float)) and math.isfinite(gp_segment_gap)
+    if not (valid and gp_segment_gap > 0):
+        raise InvalidInputError("gp_segment_gap must be a finite, positive number of days")
+
+
 class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
     def __init__(
         self,
@@ -376,7 +404,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         gp_kernel_size: float = 5,  # works if flatten_method=='gp'
         # bin_size : float = None, # useful for dense lc (exp<=120s)
         window_length: float = None,
-        edge_cutoff: float = 0.1,
+        edge_cutoff: float = None,  # days; None: 0.1 for Wotan, 0 for gp-joint
+        gp_segment_gap: float = None,  # gp-joint only: days splitting GP segments
         sigma_clip_raw: tuple = None,
         sigma_clip_flat: tuple = None,
         custom_ephem: list = None,
@@ -427,6 +456,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                 "flatten_method='gp-joint' cannot be combined with "
                 "precession_search; use a Wotan method such as biweight instead"
             )
+        _check_gp_segment_gap(gp_segment_gap, flatten_method)
+        wotan_edge_cutoff, joint_edge_cutoff = _resolve_edge_cutoff(edge_cutoff)
         # start timer
         self.timer_start = timer()
         self.target_name = target_name
@@ -476,7 +507,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         _ = self.check_output_file_exists()
         self.gp_kernel = gp_kernel  # squared_exp, matern, periodic, periodic_auto
         self.gp_kernel_size = gp_kernel_size
-        self.edge_cutoff = edge_cutoff
+        self.edge_cutoff = wotan_edge_cutoff
+        self.joint_edge_cutoff = joint_edge_cutoff
+        self.gp_segment_gap = gp_segment_gap
 
         if adaptive and not explicit_detrending:
             duration = self.toi_dur[0] if self.toi_dur is not None else None
@@ -1573,7 +1606,13 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
     def _joint_gp_search(self, lc):
         from quicklook.joint_gp import search
 
-        values, flat, trend = search(lc, self._tls_flux_err(lc), self._tls_power_kwargs())
+        values, flat, trend = search(
+            lc,
+            self._tls_flux_err(lc),
+            self._tls_power_kwargs(),
+            segment_gap=getattr(self, "gp_segment_gap", None),
+            edge_cutoff=getattr(self, "joint_edge_cutoff", 0.0),
+        )
         return _TLSResult(values), flat, trend
 
     def _tls_flux_err(self, lc):

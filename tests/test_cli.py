@@ -138,7 +138,6 @@ def test_run_with_save_skips_headless_check(monkeypatch, extra, flatten_method):
     [
         ["--precession-search"],
         ["--window-length", "0.5"],
-        ["--edge-cutoff", "0.2"],
         ["--sigma-clip-flat", "5", "5"],
         ["--gp-kernel", "matern"],
         ["--gp-kernel-size", "3"],
@@ -158,6 +157,60 @@ def test_gp_joint_rejects_unsupported_options(monkeypatch, extra):
 
     assert result.exit_code == 2, result.output
     assert extra[0] in unstyle(result.output)
+
+
+def test_gp_segment_gap_reaches_the_pipeline(monkeypatch):
+    import quicklook.tql as tql_mod
+
+    calls = {}
+
+    class FakeQuickLook:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+        def plot_tql(self):
+            pass
+
+    monkeypatch.setattr(tql_mod, "TessQuickLook", FakeQuickLook)
+    args = ["run", "--name", "TOI-6109", "--flatten-method", "gp-joint", "--gp-segment-gap", "10"]
+    result = runner.invoke(app, [*args, "--save"])
+
+    assert result.exit_code == 0, result.output
+    assert calls["gp_segment_gap"] == 10.0
+
+
+@pytest.mark.parametrize(("extra", "expected"), [([], None), (["--edge-cutoff", "0.25"], 0.25)])
+def test_gp_joint_passes_edge_cutoff_only_when_given(monkeypatch, extra, expected):
+    import quicklook.tql as tql_mod
+
+    calls = {}
+
+    class FakeQuickLook:
+        def __init__(self, **kwargs):
+            calls.update(kwargs)
+
+        def plot_tql(self):
+            pass
+
+    monkeypatch.setattr(tql_mod, "TessQuickLook", FakeQuickLook)
+    args = ["run", "--name", "TOI-6109", "--flatten-method", "gp-joint", *extra, "--save"]
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 0, result.output
+    assert calls["edge_cutoff"] == expected
+
+
+def test_gp_segment_gap_requires_gp_joint(monkeypatch):
+    import quicklook.tql as tql_mod
+
+    def fail(**kwargs):
+        raise AssertionError("TessQuickLook must not be constructed")
+
+    monkeypatch.setattr(tql_mod, "TessQuickLook", fail)
+    result = runner.invoke(app, ["run", "--name", "TOI-6109", "--gp-segment-gap", "10", "--save"])
+
+    assert result.exit_code == 2, result.output
+    assert "--gp-segment-gap" in unstyle(result.output)
 
 
 def test_gui_help_succeeds():

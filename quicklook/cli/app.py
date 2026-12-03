@@ -43,7 +43,6 @@ _PRECESSION_MODE_CHOICES = {"auto", "planet", "eb"}
 # Wotan/flattening options that have no effect on the joint GP search.
 _GP_JOINT_IGNORED_OPTIONS = (
     "window_length",
-    "edge_cutoff",
     "sigma_clip_flat",
     "gp_kernel",
     "gp_kernel_size",
@@ -380,7 +379,18 @@ def run(
         help="Scale the known transit duration for detrending (default: 5). "
         "An explicit --window-length takes precedence. LOCoR uses the rotation period.",
     ),
-    edge_cutoff: float = typer.Option(0.1, "--edge-cutoff", help="Edge cutoff (days)"),
+    edge_cutoff: Optional[float] = typer.Option(
+        None,
+        "--edge-cutoff",
+        help="Days cut from each segment edge (gaps > 1 d). Default 0.1 for Wotan "
+        "flattening; with --flatten-method gp-joint, no trimming unless given.",
+    ),
+    gp_segment_gap: Optional[float] = typer.Option(
+        None,
+        "--gp-segment-gap",
+        help="With --flatten-method gp-joint: gaps longer than this (days) split the light "
+        "curve into segments (e.g. sectors), each with its own GP filter and mean.",
+    ),
     sigma_clip_raw: Optional[Tuple[float, float]] = typer.Option(
         (10.0, 5.0), "--sigma-clip-raw", help="(sigma_lo, sigma_hi) for raw LC outlier rejection"
     ),
@@ -592,6 +602,8 @@ def run(
         flatten_method = _validate_choice(flatten_method, _FLATTEN_CHOICES, "flatten_method")
         if flatten_method == "gp-joint":
             _check_gp_joint_options(ctx)
+    if gp_segment_gap is not None and flatten_method != "gp-joint":
+        raise typer.BadParameter("--gp-segment-gap requires --flatten-method gp-joint")
     _validate_choice(gp_kernel, _GP_KERNEL_CHOICES, "gp_kernel")
     _validate_choice(pg_method, _PG_CHOICES, "pg_method")
     precession_mode = _validate_choice(precession_mode, _PRECESSION_MODE_CHOICES, "precession_mode")
@@ -688,6 +700,7 @@ def run(
         use_star_priors=use_priors,
         phase_xlim=phase_xlim,
         edge_cutoff=edge_cutoff,
+        gp_segment_gap=gp_segment_gap,
         archival_survey=survey,
         show_simbad=show_simbad,
         savefig=save,
