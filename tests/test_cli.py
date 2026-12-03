@@ -103,7 +103,12 @@ def test_run_aborts_on_headless_without_save():
             os.environ["DISPLAY"] = had_display
 
 
-def test_run_with_save_skips_headless_check(monkeypatch):
+@pytest.mark.parametrize(
+    ("extra", "flatten_method"),
+    [([], None), (["--flatten-method", "gp-joint"], "gp-joint")],
+    ids=["default", "gp-joint"],
+)
+def test_run_with_save_skips_headless_check(monkeypatch, extra, flatten_method):
     """With --save, a headless run reaches the analysis pipeline."""
     import quicklook.tql as tql_mod
 
@@ -119,12 +124,41 @@ def test_run_with_save_skips_headless_check(monkeypatch):
     monkeypatch.setattr(tql_mod, "TessQuickLook", FakeQuickLook)
     monkeypatch.delenv("DISPLAY", raising=False)
 
-    result = runner.invoke(app, ["run", "--name", "TOI-6109", "--save"])
+    result = runner.invoke(app, ["run", "--name", "TOI-6109", *extra, "--save"])
 
     assert result.exit_code == 0, result.output
+    assert calls["flatten_method"] == flatten_method
     assert calls["savefig"] is True
     assert calls["savetls"] is True
     assert calls["plot_tql"] is True
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--ttv-search"],
+        ["--precession-search"],
+        ["--window-length", "0.5"],
+        ["--edge-cutoff", "0.2"],
+        ["--sigma-clip-flat", "5", "5"],
+        ["--gp-kernel", "matern"],
+        ["--gp-kernel-size", "3"],
+    ],
+)
+def test_gp_joint_rejects_unsupported_options(monkeypatch, extra):
+    """gp-joint refuses flags it ignores and searches its periodic model would bias."""
+    import quicklook.tql as tql_mod
+
+    def fail(**kwargs):
+        raise AssertionError("TessQuickLook must not be constructed")
+
+    monkeypatch.setattr(tql_mod, "TessQuickLook", fail)
+    args = ["run", "--name", "TOI-6109", "--flatten-method", "gp-joint", "--save", *extra]
+
+    result = runner.invoke(app, args)
+
+    assert result.exit_code == 2, result.output
+    assert extra[0] in unstyle(result.output)
 
 
 def test_gui_help_succeeds():

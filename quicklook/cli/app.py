@@ -22,6 +22,7 @@ _BITMASK_CHOICES = {"none", "default", "hard", "hardest"}
 _FLATTEN_CHOICES = {
     "biweight",
     "gp",
+    "gp-joint",
     "medfilt",
     "median",
     "rspline",
@@ -37,6 +38,31 @@ _FLATTEN_CHOICES = {
 _GP_KERNEL_CHOICES = {"periodic_auto", "periodic", "squared_exp"}
 _PG_CHOICES = {"gls", "ls", "bls"}
 _PRECESSION_MODE_CHOICES = {"auto", "planet", "eb"}
+
+
+# Wotan/flattening options that have no effect on the joint GP search.
+_GP_JOINT_IGNORED_OPTIONS = (
+    "window_length",
+    "edge_cutoff",
+    "sigma_clip_flat",
+    "gp_kernel",
+    "gp_kernel_size",
+)
+# Searches whose signal the strictly periodic joint model absorbs into the GP trend.
+_GP_JOINT_INCOMPATIBLE_SEARCHES = ("ttv_search", "precession_search")
+
+
+def _check_gp_joint_options(ctx: typer.Context) -> None:
+    """Reject command-line options that ``--flatten-method gp-joint`` ignores or biases."""
+    passed = [
+        key
+        for key in _GP_JOINT_IGNORED_OPTIONS
+        if key in ctx.params and ctx.get_parameter_source(key).name == "COMMANDLINE"
+    ]
+    passed += [key for key in _GP_JOINT_INCOMPATIBLE_SEARCHES if ctx.params.get(key)]
+    if passed:
+        flags = ", ".join("--" + key.replace("_", "-") for key in passed)
+        raise typer.BadParameter(f"--flatten-method gp-joint does not support: {flags}")
 
 
 def _validate_choice(value: str, choices: set[str], name: str) -> str:
@@ -564,6 +590,8 @@ def run(
     _validate_choice(quality_bitmask, _BITMASK_CHOICES, "quality_bitmask")
     if flatten_method is not None:
         flatten_method = _validate_choice(flatten_method, _FLATTEN_CHOICES, "flatten_method")
+        if flatten_method == "gp-joint":
+            _check_gp_joint_options(ctx)
     _validate_choice(gp_kernel, _GP_KERNEL_CHOICES, "gp_kernel")
     _validate_choice(pg_method, _PG_CHOICES, "pg_method")
     precession_mode = _validate_choice(precession_mode, _PRECESSION_MODE_CHOICES, "precession_mode")

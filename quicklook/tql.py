@@ -419,6 +419,13 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             window_t14_multiplier = 5.0
         if not math.isfinite(window_t14_multiplier) or window_t14_multiplier <= 0:
             raise InvalidInputError("window_t14_multiplier must be finite and positive")
+        if flatten_method == "gp-joint" and (ttv_search or precession_search):
+            # The joint GP is fit against a strictly periodic, fixed-depth transit
+            # model, so it absorbs timing and depth changes into the trend.
+            raise InvalidInputError(
+                "flatten_method='gp-joint' cannot be combined with ttv_search or "
+                "precession_search; use a Wotan method such as biweight instead"
+            )
         # start timer
         self.timer_start = timer()
         self.target_name = target_name
@@ -483,7 +490,11 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                 f"Adaptive detrending: {self.adaptive_reason}; {self.flatten_method}, {window_length:.4g} d"
             )
 
-        if window_length is None and self.flatten_method == "locor":
+        if self.flatten_method == "gp-joint":
+            self._use_rotation_aware_window = False
+            self.window_length = 0.0
+            self.window_length_opt = None
+        elif window_length is None and self.flatten_method == "locor":
             # window_length doubles as LOCoR's rotation period, which the
             # toi_dur/0.5 d heuristic below doesn't make sense for; defer to
             # the GLS-based period estimate computed in flatten_raw_lc().
@@ -531,20 +542,23 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         # may trim it) for the TLS search.
         self.Porb_min = DEFAULT_PERIOD_MIN if Porb_limits is None else Porb_limits[0]
         self.Porb_max = raw_ceiling if Porb_limits is None else Porb_limits[1]
-        # self.flat_lc, self.trend_lc = self.raw_lc.flatten(return_trend=True)
-        self.flat_lc, self.trend_lc = self.flatten_raw_lc()
-        self._check_cancel("after flattening light curve")
-        flat_time = self.flat_lc.time.value
-        self._flat_time_min = flat_time.min()
-        self._flat_time_max = flat_time.max()
         self.extend_period_ceiling = extend_period_ceiling
-        self.Porb_max = (
-            default_period_ceiling(self._flat_time_max - self._flat_time_min, extend_period_ceiling)
-            if Porb_limits is None
-            else Porb_limits[1]
-        )
-        self._check_cancel("before TLS transit search")
-        self.run_tls()
+        if self.flatten_method == "gp-joint":
+            self._check_cancel("before joint GP search")
+            self.run_tls()
+            flat_time = self.flat_lc.time.value
+            self._flat_time_min, self._flat_time_max = flat_time.min(), flat_time.max()
+        else:
+            self.flat_lc, self.trend_lc = self.flatten_raw_lc()
+            self._check_cancel("after flattening light curve")
+            flat_time = self.flat_lc.time.value
+            self._flat_time_min, self._flat_time_max = flat_time.min(), flat_time.max()
+            if Porb_limits is None:
+                self.Porb_max = default_period_ceiling(
+                    self._flat_time_max - self._flat_time_min, extend_period_ceiling
+                )
+            self._check_cancel("before TLS transit search")
+            self.run_tls()
         self.run_epoch_check()
         self._check_cancel("after TLS transit search")
         self.fold_lc = self.flat_lc.fold(
@@ -762,6 +776,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         )
         if self.mask_ephem:
             fp = fp.with_stem(fp.stem + "_mask_ephem")
+        if getattr(self, "flatten_method", None) == "gp-joint":
+            fp = fp.with_stem(fp.stem + "_gp-joint")
         if self.suffix is not None:
             fp = fp.with_stem(fp.stem + f"_{self.suffix}")
         png_file = fp.with_suffix(".png")
@@ -1521,6 +1537,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             The keys are the periods and the values are the corresponding
             powers.
         """
+        if getattr(self, "flatten_method", None) == "gp-joint":
+            self.tls_results, self.flat_lc, self.trend_lc = self._joint_gp_search(self.raw_lc)
+            self.compute_advanced_vetting_metrics()
+            return
         # CDIPS light curve has no flux err
         flux_err = self._tls_flux_err(self.flat_lc)
         power_kwargs = self._tls_power_kwargs()
@@ -1549,6 +1569,12 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         # does not compute them itself).
         self.compute_advanced_vetting_metrics()
 
+    def _joint_gp_search(self, lc):
+        from quicklook.joint_gp import search
+
+        values, flat, trend = search(lc, self._tls_flux_err(lc), self._tls_power_kwargs())
+        return _TLSResult(values), flat, trend
+
     def _tls_flux_err(self, lc):
         """Flux error array for TLS.
 
@@ -1572,7 +1598,13 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         }
         if self.tls_use_threads is not None:
             power_kwargs["use_threads"] = self.tls_use_threads
-        if self.use_star_priors:
+        if self.use_star_priors and getattr(self, "flatten_method", None) == "gp-joint":
+            logger.info(
+                "use_priors=True with gp-joint: only the ExoFOP R_star/M_star bounds "
+                "constrain the duration grid; the central values are not used"
+            )
+            power_kwargs.update(self._stellar_prior_kwargs())
+        elif self.use_star_priors:
             logger.info(
                 "use_priors=True: fetching ExoFOP stellar parameters (R_star, M_star) for TLS"
             )
@@ -1784,7 +1816,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             self.iterative_tls_results = candidates
             return candidates
 
-        remaining = self.flat_lc[~self.primary_transit_mask(self.flat_lc)]
+        joint = getattr(self, "flatten_method", None) == "gp-joint"
+        source = self.raw_lc if joint else self.flat_lc
+        remaining = source[~self.primary_transit_mask(source)]
 
         while True:
             if len(remaining) < 50:
@@ -1796,7 +1830,11 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                     logger.info(f"Reached max_planets={max_planets}; stopping iterative search.")
                 break
 
-            results = self._tls_search(remaining)
+            if joint:
+                results, candidate_lc, _ = self._joint_gp_search(remaining)
+            else:
+                results = self._tls_search(remaining)
+                candidate_lc = remaining
             sde = getattr(results, "SDE", 0)
             if sde < min_sde:
                 if self.verbose:
@@ -1810,7 +1848,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                     )
                 break
 
-            fold_lc = remaining.fold(
+            fold_lc = candidate_lc.fold(
                 period=results.period,
                 epoch_time=results.T0,
                 normalize_phase=False,
@@ -2815,11 +2853,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self._broken_panels = {}
         self._panel0_axes = self._time_panel_axes(axes.flatten()[0])
         label = f"baseline trend\nmethod={self.flatten_method}"
-        if self.window_length_opt is None:
-            label += "(window_size="
-        else:
-            label += "(optim. window_size="
-        label += f"{self.window_length:.2f})"
+        if self.flatten_method != "gp-joint":
+            kind = "optim. window_size" if self.window_length_opt is not None else "window_size"
+            label += f"({kind}={self.window_length:.2f})"
         for ax in self._panel0_axes:
             self.raw_lc.scatter(ax=ax, label=f"raw (exp={self.exptime} s)")
             self.trend_lc.plot(ax=ax, color="r", lw=2, label=label)
@@ -2957,7 +2993,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             ax.text(
                 0.5,
                 0.5,
-                "Neighbor check skipped\n(no TESS TPF for this target)",
+                "Neighbor check skipped\n(TESS pixel file could not be loaded)"
+                if self.neighbor_check
+                else "Neighbor check disabled for this run",
                 ha="center",
                 va="center",
                 transform=ax.transAxes,
