@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.16.0](https://github.com/jpdeleon/quicklook/compare/v1.15.0...v1.16.0) (2026-12-03)
+
+
+### Features
+
+* add --gp-segment-gap and --edge-cutoff to the gp-joint search ([6a2bb18](https://github.com/jpdeleon/quicklook/commit/6a2bb1852d684283171269f67f5a89cf5565c7ac))
+* search detached binary residuals in Kepler, K2, and TESS photometry ([e5b04b9](https://github.com/jpdeleon/quicklook/commit/e5b04b927997ac908ede97a4708b18ca3bf74c6d))
+* upgrade TLS search to 2.3 and fit precession with Pizzetti ([2008a14](https://github.com/jpdeleon/quicklook/commit/2008a14981e90adf57a7f286e7846826abc63ba7))
+
+
+### Bug Fixes
+
+* drop transit windows with a baseline excursion no transit could cause ([2ce8adf](https://github.com/jpdeleon/quicklook/commit/2ce8adf1a97ebb1b2e9ca5cc1f5b13f1e072d7e5))
+* floor the per-window noise scale in gp-joint timing errors ([a3e31c4](https://github.com/jpdeleon/quicklook/commit/a3e31c4956d9af48717759056724c54d86c52364))
+* keep detached binary fits on eclipsing geometries ([b027d7b](https://github.com/jpdeleon/quicklook/commit/b027d7b7cf3110d353a76758dcae3e0f2796f95f))
+* keep unusable sectors from cancelling or faking a precession trend ([c2af4d2](https://github.com/jpdeleon/quicklook/commit/c2af4d244d6322a5aab77fa7ac4b0af77c498bd6))
+* keep unusable sectors from cancelling or faking a precession trend ([c1f2951](https://github.com/jpdeleon/quicklook/commit/c1f29515896d27c7ac173d3c43ccd4856a0b4f27))
+* refit the gp-joint shared shape without epochs rejected after the fit ([f4f519f](https://github.com/jpdeleon/quicklook/commit/f4f519f85ccdae72db31ba8b1ae2d5be5a18dbe7))
+* refuse gp-joint options it ignores or would bias ([daf58d4](https://github.com/jpdeleon/quicklook/commit/daf58d4098eb6eda1ffc91ad4984400acde56096))
+* report gp-joint timing failures instead of dropping them silently ([b5a93e2](https://github.com/jpdeleon/quicklook/commit/b5a93e261598264e18c8d1467e75d8b83fde2fca))
+
 ## [1.15.0](https://github.com/jpdeleon/quicklook/compare/v1.14.0...v1.15.0) (2026-12-02)
 
 
