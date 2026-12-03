@@ -305,3 +305,26 @@ the nominal 68% intervals cover 72.8%. Regenerate both figures with
 ![Aligned transits and recovered versus injected mid-times](img/ttv-gp-injection-recovery.png)
 
 ![Timing residuals and interval coverage by quarter](img/ttv-gp-calibration.png)
+
+TOI-6109 b (about 1.7 ppt deep on a 40 ppt, 3 d rotator) shows the method at its
+limit. The sector 58 visit arrives about 4 h late, beyond the default +-1
+duration window, so widen the window:
+
+```bash
+ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-joint \
+  --ttv-search --ttv-window 3 \
+  --custom-ephem 2458791.0538 0.001 5.690476 0.00001 1.75 0.2 --save
+```
+
+![TOI-6109 Quicklook report with joint-GP transit timing](img/ttv-gp-toi6109-report.png)
+
+Six transits are timed, with per-transit S/N 3.6 to 5.5. Epoch 193 is a false
+timing: its real, late transit runs into a 5 h data gap and fails the coverage
+check, so a noise dip just above the S/N threshold is fitted instead. Vetting
+rejects the TTV claim because the median per-transit S/N is below 10. The
+raw-flux cubic diagnostic and transit gallery below give the independent
+comparison: visit means of -46 +- 15, +242 +- 4 and +2 +- 3 min.
+
+![TOI-6109 local cubic TTV diagnostic](img/ttv-gp-toi6109-diagnostics.png)
+
+![TOI-6109 individual-transit gallery](img/ttv-gp-toi6109-transits.png)
