@@ -68,6 +68,8 @@ def search(lc, flux_err, power_kwargs):
             "transit_times",
         )
     }
+    # model_lightcurve_time/model are left out on purpose: the joint model lives
+    # on the GP's binned grid, and plot.py falls back to the folded template.
     values.update(
         period_uncertainty=abs(period_uncertainty(peak.periods, peak.power)),
         rp_rs=np.sqrt(peak.depth),

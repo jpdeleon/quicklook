@@ -1598,7 +1598,13 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         }
         if self.tls_use_threads is not None:
             power_kwargs["use_threads"] = self.tls_use_threads
-        if self.use_star_priors:
+        if self.use_star_priors and getattr(self, "flatten_method", None) == "gp-joint":
+            logger.info(
+                "use_priors=True with gp-joint: only the ExoFOP R_star/M_star bounds "
+                "constrain the duration grid; the central values are not used"
+            )
+            power_kwargs.update(self._stellar_prior_kwargs())
+        elif self.use_star_priors:
             logger.info(
                 "use_priors=True: fetching ExoFOP stellar parameters (R_star, M_star) for TLS"
             )
