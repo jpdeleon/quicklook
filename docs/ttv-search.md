@@ -306,25 +306,49 @@ the nominal 68% intervals cover 72.8%. Regenerate both figures with
 
 ![Timing residuals and interval coverage by quarter](img/ttv-gp-calibration.png)
 
-TOI-6109 b (about 1.7 ppt deep on a 40 ppt, 3 d rotator) shows the method at its
-limit. The sector 58 visit arrives about 4 h late, beyond the default +-1
-duration window, so widen the window:
+TOI-6109 b (about 1.9 ppt deep, P = 5.69 d, on a 40 ppt, 3 d rotator; Dattilo
+et al. 2025, arXiv:2509.15313) shows the method at its limit. Against the
+published linear ephemeris the sector 58 transits arrive about 3 h late,
+beyond the default +-1 duration window, so widen the window:
 
 ```bash
 ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-joint \
-  --ttv-search --ttv-window 3 \
+  --period-limits 0.1 50 --ttv-search --ttv-window 3 \
   --custom-ephem 2458791.0538 0.001 5.690476 0.00001 1.75 0.2 --save
 ```
 
 ![TOI-6109 Quicklook report with joint-GP transit timing](img/ttv-gp-toi6109-report.png)
 
-Six transits are timed, with per-transit S/N 3.6 to 5.5. Epoch 193 is a false
-timing: its real, late transit runs into a 5 h data gap and fails the coverage
-check, so a noise dip just above the S/N threshold is fitted instead. Vetting
-rejects the TTV claim because the median per-transit S/N is below 10. The
-raw-flux cubic diagnostic and transit gallery below give the independent
-comparison: visit means of -46 +- 15, +242 +- 4 and +2 +- 3 min.
+Six transits are timed, with per-transit S/N 3.6 to 5.5. Against the published
+ephemeris they fall at +178 and +183 min in sector 58 and +4 to +32 min in
+sector 85. Epoch 193 (-74 min) is a false timing: its real, late transit runs
+into a 5 h data gap and fails the coverage check, so a noise dip just above the
+S/N threshold is fitted instead. Vetting rejects the TTV claim because the
+median per-transit S/N is below 10. The raw-flux cubic diagnostic and transit
+gallery below give the independent comparison; their visit means are relative
+to the run's own fitted linear ephemeris, not the published one.
 
 ![TOI-6109 local cubic TTV diagnostic](img/ttv-gp-toi6109-diagnostics.png)
 
 ![TOI-6109 individual-transit gallery](img/ttv-gp-toi6109-transits.png)
+
+A blind joint-GP search over 0.1-50 d does not find either planet first: TLS
+peaks at 28.9 d (SDE 19.2) on a single event at the start of sector 18. With
+`--iterative --max-planets 3` (no `--custom-ephem`), the second candidate is
+planet b at 5.6897 d (SDE 14.3), with a smeared 1.15 ppt depth:
+
+![TOI-6109 b recovered as the second iterative candidate](img/ttv-gp-toi6109-iterative-b.png)
+
+Planet c (P = 8.54 d) is not recovered. Masking b with `--mask-ephem` and
+searching iteratively gives 40.16 d (SDE 10.0) as the second candidate. Its
+epoch coincides with one transit of c, but the fold is noise:
+
+![Second iterative candidate with b masked: no recovery of c](img/ttv-gp-toi6109-masked-b.png)
+
+Three things work against the blind search here. Hour-scale TTVs between
+sectors smear a strictly periodic fold. `--mask-ephem` masks one T14 around
+the linear ephemeris, so b's late sector 58 transits leak through. And the
+sectors are only median-normalized before stitching: a single rotation GP,
+with one amplitude and one mean, models all three sectors, although the
+variability roughly doubles in sector 85. Dattilo et al. recover both planets
+with BLS on Notch/LOCoR-detrended data over 0.5-30 d.
