@@ -29,12 +29,19 @@ inner-orbit inclination, triple-star precession period) is in
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Optional, Sequence
 
 import numpy as np
 from scipy.linalg import solve_triangular
 from scipy.optimize import least_squares
+
+from quicklook.precession_quality import (
+    MIN_B_ERR,
+    detection_delta_chi2,
+    profile_b_error,
+    sector_quality,
+)
 
 DAYS_PER_YEAR = 365.25
 MIN_SECTORS = 2
@@ -58,6 +65,7 @@ MIN_IN_TRANSIT_POINTS = 5
 N_DRAWS = 2000
 DEFAULT_LIMB_DARKENING = (0.35, 0.25)  # quadratic; shared, so it cannot fake a trend
 B_STARTS = (0.2, 0.5, 0.8)  # b is multi-modal with a/Rs; try a few starts
+LOW_B = 0.4  # below this the slope is biased low and weakly constrained
 B_BOUNDARY = 0.05  # b fitted at the b=0 bound: covariance errors are meaningless
 AU_PER_RSUN = 215.032
 A_RS_PRIOR_FLOOR = 0.1  # relative a/Rs prior width when R*, M* errors are missing
@@ -66,6 +74,7 @@ BLOCKING_FLAGS = (
     "rp_absorbs_b",
     "shape_sign_mismatch",
     "b_at_boundary",
+    "most_sectors_excluded",
 )
 
 
@@ -116,6 +125,7 @@ class SectorTransitFit:
     corr_b_rp: float
     baseline: float = 1.0  # multiplicative out-of-transit flux level
     epoch_offsets: tuple = ()  # (epoch, fitted O-C) for timing-aware sector folds
+    quality: str = ""  # why the sector is left out of the trend; empty if used
 
 
 @dataclass(frozen=True)
@@ -379,17 +389,51 @@ def _light_curve(params, model, t0, a_rs, dt0, rp, b) -> np.ndarray:
     return model.light_curve(params)
 
 
+def _group_residuals(a_rs, dt0, rp, b, c0, group, t0) -> np.ndarray:
+    lc = c0 * _light_curve(group.params, group.model, t0, a_rs, dt0, rp, b)
+    return (group.flux - lc) / group.flux_err
+
+
 def _residuals(theta, models, t0, a_rs_prior=None) -> np.ndarray:
     a_rs = theta[0]
     chunks = []
     for k, groups in enumerate(models):
         rp, b, c0 = theta[2 + 4 * k : 5 + 4 * k]
         for group in groups:
-            lc = c0 * _light_curve(group.params, group.model, t0, a_rs, theta[group.index], rp, b)
-            chunks.append((group.flux - lc) / group.flux_err)
+            chunks.append(_group_residuals(a_rs, theta[group.index], rp, b, c0, group, t0))
     if a_rs_prior is not None:
         chunks.append(np.array([(a_rs - a_rs_prior[0]) / a_rs_prior[1]]))
     return np.concatenate(chunks)
+
+
+def _jacobian(theta, models, t0, a_rs_prior=None) -> np.ndarray:
+    """Forward differences of ``_residuals`` that skip the blocks known to be zero.
+
+    ``a/Rs`` moves every residual; a sector's ``Rp/Rs``, ``b`` and baseline move
+    only that sector, and a mid-time only its own timing group. Same step sizes
+    and dense result as scipy's 2-point scheme, at a fraction of the model calls.
+    """
+    steps = np.sqrt(np.finfo(float).eps) * np.maximum(1.0, np.abs(theta))
+    steps[theta < 0] *= -1
+    n_rows = sum(g.flux.size for groups in models for g in groups)
+    jac = np.zeros((n_rows + (a_rs_prior is not None), theta.size))
+    row = 0
+    for k, groups in enumerate(models):
+        shape = (2 + 4 * k, 3 + 4 * k, 4 + 4 * k)
+        for group in groups:
+            columns = (0, group.index, *shape)
+            values = theta[list(columns)]
+            base = _group_residuals(*values, group, t0)
+            rows = slice(row, row + base.size)
+            for position, column in enumerate(columns):
+                moved = values.copy()
+                moved[position] += steps[column]
+                change = _group_residuals(*moved, group, t0) - base
+                jac[rows, column] = change / (moved[position] - values[position])
+            row += base.size
+    if a_rs_prior is not None:
+        jac[-1, 0] = 1 / a_rs_prior[1]
+    return jac
 
 
 def a_rs_from_star(
@@ -458,6 +502,7 @@ def _best_fit(sectors, models, period, t0, duration, a_rs_prior=None):
         res = least_squares(
             _residuals,
             x0,
+            jac=_jacobian,
             bounds=(lo, hi),
             args=(models, t0, a_rs_prior),
             x_scale="jac",
@@ -503,6 +548,41 @@ def fit_sector_transits(
     return fits, a_rs, a_rs_err
 
 
+def _check_sector(res, models, k, t0, duration, b_err, rp_err, redchi2) -> tuple:
+    """``(quality, b_err)`` of sector ``k``, replacing a degenerate ``b`` error."""
+    groups = models[k]
+    i_rp, i_b = 2 + 4 * k, 3 + 4 * k
+    a_rs = res.x[0]
+    rp, b, c0 = res.x[i_rp], res.x[i_b], res.x[i_b + 1]
+    chunks = [_group_residuals(a_rs, res.x[g.index], rp, b, c0, g, t0) for g in groups]
+    flux = np.concatenate([g.flux for g in groups])
+    flux_err = np.concatenate([g.flux_err for g in groups])
+    delta = detection_delta_chi2(flux, flux_err, float(sum(np.sum(c**2) for c in chunks)))
+    offsets = np.array([res.x[g.index] for g in groups])
+    quality = sector_quality(b, rp, rp_err, delta, offsets, _dt0_bound(duration))
+    if quality or (b >= B_BOUNDARY and np.isfinite(b_err) and b_err > MIN_B_ERR):
+        return quality, b_err
+
+    def residuals(nuisance, trial_b):
+        trial_rp, trial_c0, shift = nuisance
+        return np.concatenate(
+            [
+                _group_residuals(a_rs, res.x[g.index] + shift, trial_rp, trial_b, trial_c0, g, t0)
+                for g in groups
+            ]
+        )
+
+    error = profile_b_error(
+        residuals,
+        b,
+        np.array([rp, c0, 0.0]),
+        ([1e-3, 0.5, -_dt0_bound(duration)], [0.9, 1.5, _dt0_bound(duration)]),
+        1 + rp,
+        max(redchi2, 1.0),
+    )
+    return ("" if np.isfinite(error) else "b_unconstrained"), error
+
+
 def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior, seed):
     pizzetti = import_pizzetti()
     models = _make_models(sectors, period, t0, limb_darkening, pizzetti)
@@ -515,6 +595,8 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
         res.x[:n_shape], cov[:n_shape, :n_shape], N_DRAWS, check_valid="ignore"
     )
     a_draws = draws[:, 0]
+    redchi2 = 2 * res.cost / max(res.jac.shape[0] - res.jac.shape[1], 1)
+    b_cov = cov[3:n_shape:4, 3:n_shape:4].copy()
     fits = []
     for k, (s, groups) in enumerate(zip(sectors, models)):
         i_dt0, i_rp, i_b = 1 + 4 * k, 2 + 4 * k, 3 + 4 * k
@@ -533,6 +615,11 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
             weights = np.asarray(counts) / sum(counts)
             dt0 = np.mean([offset for _, offset in epoch_offsets])
             dt0_err = np.sqrt(max(0, weights @ cov[np.ix_(indices, indices)] @ weights))
+        quality, b_err = _check_sector(res, models, k, t0, duration, err[i_b], err[i_rp], redchi2)
+        if quality or b_err != err[i_b]:
+            # No linearised correlation to keep: this sector stands on its own.
+            b_cov[k, :] = b_cov[:, k] = 0.0
+            b_cov[k, k] = 1.0 if quality else b_err**2
         params.u = list(limb_darkening)
         fine = np.linspace(-0.01, 0.01, 21) + t0 + dt0
         dense = pizzetti.TransitModel(params, fine)
@@ -546,7 +633,8 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
                 crowdsap=s.span.crowdsap,
                 flfrcsap=s.span.flfrcsap,
                 b=float(b),
-                b_err=float(err[i_b]),
+                b_err=float(b_err),
+                quality=quality,
                 rp_rs=float(rp),
                 rp_rs_err=float(err[i_rp]),
                 depth=float(rp**2),
@@ -563,7 +651,7 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
                 baseline=float(res.x[i_b + 1]),
             )
         )
-    return tuple(fits), float(res.x[0]), float(err[0]), cov[3:n_shape:4, 3:n_shape:4]
+    return tuple(fits), float(res.x[0]), float(err[0]), b_cov
 
 
 # --- trend models -------------------------------------------------------------
@@ -696,6 +784,12 @@ def _has_t0_offset(fits: Sequence[Any]) -> bool:
     return bool(np.any(np.abs(dt0) > T0_OFFSET_SIGMA * err))
 
 
+def _mark_degenerate(fit: SectorTransitFit) -> SectorTransitFit:
+    if fit.quality or (np.isfinite(fit.b_err) and fit.b_err > MIN_B_ERR):
+        return fit
+    return replace(fit, quality="b_unconstrained")
+
+
 def assess_precession(
     fits: Sequence[SectorTransitFit],
     a_rs: float = np.nan,
@@ -711,28 +805,37 @@ def assess_precession(
     must shrink as ``b`` grows).
     """
     order = np.argsort([f.t_mid for f in fits])
-    fits = tuple(fits[i] for i in order)
+    every = tuple(_mark_degenerate(fits[i]) for i in order)
+    used = [i for i, f in enumerate(every) if not f.quality]
+    excluded = ", ".join(f"S{f.sector} {f.quality}" for f in every if f.quality)
+    fits = tuple(every[i] for i in used)
+    early = dict(sector_fits=every, models=None, a_rs=a_rs, a_rs_err=a_rs_err)
+    flags = ["excluded_sectors"] if excluded else []
+    if 2 * len(fits) < len(every):
+        flags.append("most_sectors_excluded")
     if len(fits) < MIN_SECTORS:
-        return PrecessionResult(
-            sector_fits=fits, models=None, reason=f"needs >= {MIN_SECTORS} sectors with transits"
-        )
+        reason = f"needs >= {MIN_SECTORS} usable sectors with transits"
+        reason += f"; excluded: {excluded}" if excluded else ""
+        return PrecessionResult(flags=tuple(flags), reason=reason, **early)
     t_mid = np.array([f.t_mid for f in fits])
     b = np.array([f.b for f in fits])
-    b_err = np.array([f.b_err for f in fits])
-    if not np.all(np.isfinite(b_err) & (b_err > 0)):
-        return PrecessionResult(sector_fits=fits, models=None, reason="unusable b uncertainties")
-    uncertainty = b_err if b_covariance is None else b_covariance[np.ix_(order, order)]
+    uncertainty = np.array([f.b_err for f in fits])
+    if b_covariance is not None:
+        uncertainty = b_covariance[np.ix_(order, order)][np.ix_(used, used)]
     try:
         models = fit_precession_model(t_mid, b, uncertainty)
     except np.linalg.LinAlgError:
-        return PrecessionResult(sector_fits=fits, models=None, reason="unusable b covariance")
+        flags.append("diagonal_errors")  # b covariance not positive definite
+        models = fit_precession_model(t_mid, b, np.array([f.b_err for f in fits]))
     db_dt, db_dt_err = models.linear.coeffs[1], models.linear.errors[1]
     significance = abs(db_dt) / db_dt_err if db_dt_err > 0 else np.nan
     dt14_dt, dt14_dt_err = _slope(fits, "t14", models.t_ref)
     drp_dt, drp_dt_err = _slope(fits, "rp_rs", models.t_ref)
     baseline_yr = float(np.ptp(t_mid) / DAYS_PER_YEAR)
 
-    flags = list(systematics_flags(fits))
+    flags += systematics_flags(fits)
+    if np.median(b) < LOW_B:
+        flags.append("low_b")
     if baseline_yr < min_baseline_yr:
         flags.append("short_baseline")
     if np.isfinite(dt14_dt) and dt14_dt != 0 and np.sign(dt14_dt) == np.sign(db_dt):
@@ -754,10 +857,12 @@ def assess_precession(
         reason = f"trend at {significance:.1f} sigma but flagged: {', '.join(blocking)}"
     else:
         reason = f"b drifts at {significance:.1f} sigma (dBIC={models.delta_bic:.1f})"
+    if excluded:
+        reason += f"; excluded: {excluded}"
     last = fits[-1]
     b_last = models.linear.coeffs[0] + db_dt * (last.t_mid - models.t_ref) / DAYS_PER_YEAR
     return PrecessionResult(
-        sector_fits=fits,
+        sector_fits=every,
         models=models,
         a_rs=a_rs,
         a_rs_err=a_rs_err,

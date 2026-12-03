@@ -183,7 +183,19 @@ class PrecessionMixin:
         result = search_precession(
             *data, a_rs_prior=self.precession_a_rs_prior, timing_offsets=offsets
         )
+        self._warn_if_transits_look_misplaced(result, bool(offsets))
         return self._finish_precession(result)
+
+    def _warn_if_transits_look_misplaced(self, result, has_offsets: bool) -> None:
+        """Suggest per-transit timing when sectors miss the linear ephemeris."""
+        missed = [f.sector for f in result.sector_fits if f.quality]
+        if has_offsets or not (missed or "t0_offset" in result.flags):
+            return
+        what = f"sector(s) {missed} excluded" if missed else "mid-times off the ephemeris"
+        logger.warning(
+            f"Precession search: {what}. If the planet has transit timing variations, "
+            "rerun with --ttv-search on the same ephemeris."
+        )
 
     def resolve_precession_mode(self) -> str:
         """``planet`` or ``eb`` from ``precession_mode`` (``auto`` asks SIMBAD)."""
@@ -250,6 +262,9 @@ class PrecessionMixin:
             for i, key in enumerate(("sector", "epoch", "offset")):
                 values[f"precession_timing_{key}"] = np.array([row[i] for row in centers])
             values["precession_a_rs_prior"] = bool(self.precession_a_rs_prior is not None)
+            values["precession_excluded_sectors"] = ",".join(
+                f"{f.sector}:{f.quality}" for f in r.sector_fits if f.quality
+            )
         for name in scalars:
             values[f"precession_{name}"] = float(getattr(r, name))
         for key, attr in arrays.items():

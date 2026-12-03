@@ -77,6 +77,22 @@ Geometry (circular orbit): `b = (a/Rs) cos i`, so
 `di/dt = -(db/dt) / ((a/Rs) sin i)`. Only `|b|` is measurable, so a trend that
 passes through `b = 0` looks like a V.
 
+## Sector quality
+
+A sector is left out of the trend fits, and listed in the verdict and in
+`precession_excluded_sectors`, when it cannot constrain `b`:
+
+| Quality | Meaning |
+|---------|---------|
+| `no_transit` | `b >= 1 + Rp/Rs`, a degenerate `Rp/Rs`, or a transit model less than 5σ better than a flat line |
+| `mid_time_at_bound` | the mid-time ran into its limit (large timing variations; use `--ttv-search`) |
+| `b_unconstrained` | no finite `b` error exists |
+
+A fit with `b` pinned near 0 is **not** excluded: the Jacobian vanishes there, so
+its error is the upward 68% point of the profile likelihood instead (with `a/Rs`
+held fixed, so it is somewhat optimistic). A vanished transit is reported as
+`no_transit`; no depth upper limit is computed.
+
 ## Candidate test
 
 A **precession candidate** needs all of:
@@ -87,10 +103,14 @@ A **precession candidate** needs all of:
 
 | Flag | Blocks | Meaning |
 |------|:------:|---------|
+| `excluded_sectors` | no | at least one sector was left out (see above) |
+| `most_sectors_excluded` | yes | more than half of the sectors were left out |
+| `diagonal_errors` | no | the `b` covariance was not positive definite; correlations were ignored |
+| `low_b` | no | median `b` < 0.4: `db/dt` is likely underestimated and detection is much weaker, so a null result says little. In injections at `b = 0.3` the median fitted slope was 86% of the true one (53% for WASP-33) |
 | `short_baseline` | yes | sectors span < 1 yr; `db/dt` is reported but not trusted |
 | `rp_absorbs_b` | yes | `grazing_degeneracy` and `depth_change` together: `Rp/Rs` may be absorbing the `b` change |
 | `shape_sign_mismatch` | yes | `T14` trend has the same sign as `db/dt` (geometry requires the opposite) |
-| `b_at_boundary` | yes | some sector's `b` is pinned at 0, where the covariance errors mean nothing |
+| `b_at_boundary` | yes | some sector's `b` is pinned at 0, where only the size of `b`, not its sign, is known |
 | `grazing_degeneracy` | no | `|corr(b, Rp/Rs)| > 0.95` in some sector (expected near b ~ 1) |
 | `contamination_varies` | no | `CROWDSAP` range across sectors > 0.01: dilution changes can mimic a depth change |
 | `mixed_cadence` | no | sector cadences differ by > 10% |
@@ -103,9 +123,9 @@ A **precession candidate** needs all of:
 - Log line with `db/dt`, significance, ΔBIC, the verdict and flags.
 - `*_precession.png`: `b`, `T14` and `(Rp/Rs)^2` per sector against time, with
   the static/linear/quadratic fits on the `b` panel. A sector whose `b`
-  uncertainty is larger than ±1 is left out of all three panels and named in
-  the figure. This only affects the figure: the trend fits, the verdict and the
-  saved `*_tls.h5` arrays still include it.
+  uncertainty is larger than ±1, or that was excluded, is left out of all three panels and named in
+  the figure. A large uncertainty only affects the figure; an excluded sector is also left
+  out of the trend fits. The saved `*_tls.h5` arrays include every sector.
 - `*_precession_folds.png` (planet branch, candidates only): the phase-folded
   transit of each sector with its best-fit model and fitted `b` and `T14`, plus
   a panel overlaying every sector's model, to see the change in impact
@@ -115,7 +135,7 @@ A **precession candidate** needs all of:
   `precession_baseline_yr`, `precession_di_dt` (deg/yr),
   `precession_years_to_exit` (years from the last sector until
   `b = 1 + Rp/Rs`), `precession_flags`, `precession_reason`,
-  `precession_a_rs`, `precession_a_rs_prior`, and per-sector arrays
+  `precession_a_rs`, `precession_a_rs_prior`, `precession_excluded_sectors`, and per-sector arrays
   `precession_{sectors,t_mid,b,b_err,rp_rs,rp_rs_err,depth,depth_err,t14,t14_err,dt0,cadence,crowdsap,flfrcsap,corr_b_rp}`.
 
 For TOI-1355 b, the sector panels show how each fitted model follows the
