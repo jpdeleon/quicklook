@@ -11,7 +11,10 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 
 import numpy as np
 from lightkurve import LightCurve
+from loguru import logger
+from scipy.optimize import OptimizeResult
 
+from quicklook import ttv_gp
 from quicklook.tql import TessQuickLook, _TLSResult
 from quicklook.ttv import trapezoid
 
@@ -117,3 +120,22 @@ def test_joint_gp_custom_ephemeris_times_native_flux_with_wrong_tls_seed():
     assert ql.ttv_source == "custom"
     assert abs(stats.ephemeris.period - PERIOD) < 1e-3
     np.testing.assert_array_equal(ql._ttv_lc[0], ql.raw_lc.time.value)
+
+
+def test_joint_gp_failure_warns_and_plots_the_flattened_curve(monkeypatch):
+    def never_converges(windows, cost, start, limit):
+        return OptimizeResult(x=np.asarray(start), success=False, message="ABNORMAL")
+
+    monkeypatch.setattr(ttv_gp, "_fit_shared_shape", never_converges)
+    ql = _ql()
+    ql.flatten_method = "gp-joint"
+    ql.flat_lc = ql.raw_lc[::20]
+    warnings = []
+    sink = logger.add(warnings.append, level="WARNING", format="{message}")
+    try:
+        stats = ql.run_ttv_search()
+    finally:
+        logger.remove(sink)
+    assert stats.n == 0
+    assert any("did not converge" in w and "ABNORMAL" in w for w in warnings)
+    np.testing.assert_array_equal(ql._ttv_lc[0], ql.flat_lc.time.value)

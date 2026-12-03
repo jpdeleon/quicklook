@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
+from loguru import logger
 from scipy.optimize import minimize
 from transitleastsquares.gp import RotationBaseline
 
@@ -14,6 +15,9 @@ from .ttv import (
     _usable_tc_err,
     snr_threshold,
 )
+
+_MIN_POINTS = 10  # cadences needed for the light curve, the GP fit and each window
+_FIT_ATTEMPTS = 2  # the first L-BFGS-B run plus one restart from where it stopped
 
 
 def integrated_trapezoid(time, center, duration, exposure):
@@ -45,7 +49,7 @@ def _prepare(time, flux, error):
     good = np.isfinite(time) & np.isfinite(flux) & (flux > 0)
     time, ix = np.unique(time[good], return_index=True)
     flux, error = flux[good][ix], error[good][ix]
-    if len(time) < 10:
+    if len(time) < _MIN_POINTS:
         return time, flux, error
     scale = np.median(flux)
     flux, error = flux / scale, error / scale
@@ -74,7 +78,7 @@ def _seed(w, cost, limit, duration, cadence, threshold):
     return best
 
 
-def _fit_shared_shape(windows, cost, shifts, limit):
+def _fit_shared_shape(windows, cost, start, limit):
     # Each epoch touches only the two shared shape parameters and its own center.
     # Differentiate these small blocks instead of re-evaluating all other windows.
     def objective(params):
@@ -91,12 +95,32 @@ def _fit_shared_shape(windows, cost, shifts, limit):
 
     return minimize(
         objective,
-        np.r_[1.0, 1.0, shifts],
+        start,
         jac=True,
         method="L-BFGS-B",
         bounds=[(0, None), DURATION_RANGE] + [(-limit, limit)] * len(windows),
         options={"ftol": 1e-12, "maxiter": 300},
     )
+
+
+def _optimize(windows, cost, shifts, limit):
+    """Shared-shape fit, restarted from where L-BFGS-B stopped if it did not converge.
+
+    Central-difference gradients and a tight ftol can end a usable fit on a
+    line-search failure or the iteration cap; a restart clears the curvature
+    memory. Returns None, with a warning, when no attempt converges.
+    """
+    start = np.r_[1.0, 1.0, shifts]
+    for _ in range(_FIT_ATTEMPTS):
+        fit = _fit_shared_shape(windows, cost, start, limit)
+        if fit.success:
+            return fit
+        start = fit.x
+    logger.warning(
+        f"GP timing: the shared-shape fit over {len(windows)} epochs did not converge "
+        f"after {_FIT_ATTEMPTS} attempts ({fit.message}); no transits timed."
+    )
+    return None
 
 
 def _timing_variances(windows, cost, baseline, depth, width, shifts):
@@ -143,18 +167,25 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
 
     Timing uncertainties are the marginal Laplace errors of the joint shape/time
     fit, conditional on the rotation hyperparameters learned outside possible transits.
+    The plotting flux is ``(time, detrended flux)``, or None when no GP trend
+    was fitted; failures that leave no timings are logged as warnings.
     """
     time, flux, error = _prepare(time, flux, error)
-    if len(time) < 10:
-        return (), (time, flux)
+    if len(time) < _MIN_POINTS:
+        logger.warning(f"GP timing: only {len(time)} usable cadences; no transits timed.")
+        return (), None
     cadence = np.median(np.diff(time))
     if exposure is None or not np.isfinite(exposure) or exposure <= 0:
         exposure = cadence
     epoch = np.rint((time - t0) / period).astype(int)
     phase = time - (t0 + epoch * period)
     outside = abs(phase) > delta + (duration + exposure) / 2
-    if outside.sum() < 10:
-        return (), (time, flux)
+    if outside.sum() < _MIN_POINTS:
+        logger.warning(
+            f"GP timing: only {int(outside.sum())} cadences outside the +-{delta:.3f} d "
+            "timing windows to learn the rotation covariance; no transits timed."
+        )
+        return (), None
     baseline, _ = RotationBaseline.fit(time, flux, error, use=outside, use_threads=1)
     depth_scale = np.median(error)
     limit = delta / duration
@@ -171,7 +202,7 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
         half = min(delta + 2.5 * duration, period / 2)
         region = slice(*np.searchsorted(time, [center - half, center + half]))
         t, y, dy = time[region] - center, flux[region], error[region]
-        if len(t) < 10:
+        if len(t) < _MIN_POINTS:
             continue
         w = _Window(n, t, y, dy, baseline.log_likelihood(t, y, dy))
         best = _seed(w, cost, limit, duration, cadence, threshold)
@@ -179,17 +210,21 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
             windows.append(w)
             guesses.append(best)
     if not windows:
-        return (), (time, flux)
+        logger.debug(f"GP timing: no epoch reached the seed SNR of {threshold:.2f}.")
+        return (), None
 
     _, depths, shifts = np.array(guesses).T
     depth_scale *= np.median(depths)  # keep both shape parameters near unity
-    fit = _fit_shared_shape(windows, cost, shifts, limit)
-    if not fit.success:
-        return (), (time, flux)
+    fit = _optimize(windows, cost, shifts, limit)
+    if fit is None:
+        return (), None
     depth, width = fit.x[:2]
     variances = _timing_variances(windows, cost, baseline, depth, width, fit.x[2:])
     if variances is None:
-        return (), (time, flux)
+        logger.warning(
+            "GP timing: the timing information matrix is not positive definite; no transits timed."
+        )
+        return (), None
     times = []
     signal = np.zeros_like(flux)
     for w, shift, variance in zip(windows, fit.x[2:], variances):

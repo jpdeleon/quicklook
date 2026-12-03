@@ -171,7 +171,7 @@ class TTVMixin:
 
             lc = self.raw_lc
             exposure = getattr(self, "exptime", None)
-            self.ttv_times, (time, flux) = fit_gp_times(
+            self.ttv_times, detrended = fit_gp_times(
                 lc.time.value,
                 lc.flux.value,
                 lc.flux_err.value,
@@ -181,6 +181,8 @@ class TTVMixin:
                 self.ttv_delta,
                 exposure / 86400 if exposure else None,
             )
+            if detrended is not None:  # else plot the flattened curve passed in
+                time, flux = detrended
             self.ttv_beta = 1.0  # the likelihood already includes correlated noise
         else:
             times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)

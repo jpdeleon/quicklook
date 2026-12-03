@@ -5,8 +5,12 @@ from pathlib import Path
 
 import numpy as np
 
+from quicklook import ttv_gp
 from quicklook.ttv import trapezoid
 from quicklook.ttv_gp import fit_gp_times, integrated_trapezoid
+
+SYN_CADENCE = 10 / 1440
+SYN_PERIOD, SYN_T0, SYN_DUR = 3.0, 1.0, 0.12
 
 
 def test_integrated_trapezoid_matches_exposure_quadrature():
@@ -15,6 +19,41 @@ def test_integrated_trapezoid_matches_exposure_quadrature():
     samples = (np.arange(1000) + 0.5) / 1000 - 0.5
     expected = trapezoid(t[:, None] + exposure * samples, 0, 0.18).mean(axis=1)
     np.testing.assert_allclose(integrated_trapezoid(t, 0, 0.18, exposure), expected, atol=1e-6)
+
+
+def _synthetic(shifts, depth=3e-3, noise=5e-4, seed=1):
+    """White-noise light curve with transits at SYN_T0 + k * SYN_PERIOD + shifts[k]."""
+    rng = np.random.default_rng(seed)
+    t = np.arange(0.0, SYN_T0 + len(shifts) * SYN_PERIOD, SYN_CADENCE)
+    centers = SYN_T0 + np.arange(len(shifts)) * SYN_PERIOD + np.asarray(shifts)
+    f = 1 + rng.normal(0, noise, t.size)
+    for tc in centers:
+        f -= depth * trapezoid(t, tc, SYN_DUR)
+    return t, f, np.full_like(f, noise)
+
+
+def test_unconverged_shape_fit_restarts_from_where_it_stopped(monkeypatch):
+    calls = []
+    real = ttv_gp._fit_shared_shape
+
+    def fails_first(windows, cost, start, limit):
+        calls.append(np.array(start))
+        fit = real(windows, cost, start, limit)
+        if len(calls) == 1:
+            fit.success = False
+        return fit
+
+    monkeypatch.setattr(ttv_gp, "_fit_shared_shape", fails_first)
+    t, f, e = _synthetic(np.zeros(8))
+    times, detrended = fit_gp_times(t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE)
+    assert len(calls) == 2
+    assert len(times) == 8
+    assert detrended is not None
+
+
+def test_too_few_cadences_return_no_plot_flux():
+    t = np.arange(5.0)
+    assert fit_gp_times(t, np.ones(5), np.full(5, 1e-3), 3.0, 1.0, 0.1, 0.1, None) == ((), None)
 
 
 def test_native_gp_timing_calibration():
