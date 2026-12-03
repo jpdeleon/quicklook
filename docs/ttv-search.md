@@ -272,3 +272,21 @@ SNR 3 cut accepts 11%. The cut applied is saved as `ttv_snr_min` next to
 A wider window cannot recover transits that are too shallow to detect one at
 a time (TOI-1408 c, for example, is 87 ppm deep). Those need a search that
 stacks transits along a non-linear ephemeris (QATS) or a photodynamical model.
+
+### Joint rotation-GP timing on variable stars
+
+Combine `--flatten-method gp-joint` and `--ttv-search` to fit transit times
+on raw photometry at native cadence, including 20 s observations. The timing
+seed follows the usual order of precedence (unmasked custom ephemeris, GP-TLS
+detection, or the optional single-event chain). Choose `--ttv-window` wide
+enough to include the expected timing excursions and leave out-of-transit
+photometry to constrain the stellar rotation covariance.
+
+The timing fit learns the GP hyperparameters once outside the possible transit
+windows. Each covered epoch has its own center and local GP likelihood. A
+trapezoid averaged over each exposure has a common depth and duration across
+epochs. Reported timing errors propagate shared-shape uncertainty and use the
+residual scatter within each window, conditional on the GP hyperparameters.
+The aligned-transit panel uses the fitted baseline for display. The raw-flux
+cubic diagnostic provides an independent timing comparison where its cadence
+and window coverage criteria are met.

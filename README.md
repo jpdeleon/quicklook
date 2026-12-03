@@ -194,8 +194,9 @@ This mode bins cadences shorter than nine minutes onto a ten-minute grid using
 inverse-variance weights. The GP trend supplies the flattened diagnostic panels,
 and iterative searches fit the GP again on the masked raw data. Output filenames
 include `gp-joint`. The existing `gp` method uses Wōtan to detrend before TLS.
-The joint model is strictly periodic with a fixed depth, so `gp-joint` refuses
-`--ttv-search` and `--precession-search`, and refuses the Wōtan options it would
+Add `--ttv-search` to fit individual mid-times on native-cadence photometry
+with the rotation GP and a shared transit shape. See [TTV timing](docs/ttv-search.md).
+The joint search refuses `--precession-search` and the Wōtan options it would
 ignore (`--window-length`, `--edge-cutoff`, `--sigma-clip-flat`, `--gp-kernel`,
 `--gp-kernel-size`).
 [Example output for HD 110082, sector 27 (QLP)](docs/img/hd110082-joint-gp.png).

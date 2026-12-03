@@ -166,10 +166,26 @@ class TTVMixin:
         self._ttv_input_ephem = (period, t0, duration)
         self.ttv_delta = default_delta(period, duration, getattr(self, "ttv_window", None))
         self.ttv_snr_min = snr_threshold(self.ttv_delta, duration)
-        times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)
-        # White-noise errors understate the O-C scatter of active stars.
-        self.ttv_beta = red_noise_beta(time, flux, period, t0, duration)
-        self.ttv_times = inflate_errors(times, self.ttv_beta)
+        if getattr(self, "flatten_method", None) == "gp-joint":
+            from quicklook.ttv_gp import fit_gp_times
+
+            lc = self.raw_lc
+            exposure = getattr(self, "exptime", None)
+            self.ttv_times, (time, flux) = fit_gp_times(
+                lc.time.value,
+                lc.flux.value,
+                lc.flux_err.value,
+                period,
+                t0,
+                duration,
+                self.ttv_delta,
+                exposure / 86400 if exposure else None,
+            )
+            self.ttv_beta = 1.0  # the likelihood already includes correlated noise
+        else:
+            times = fit_transit_times(time, flux, period, t0, duration, self.ttv_delta)
+            self.ttv_beta = red_noise_beta(time, flux, period, t0, duration)
+            self.ttv_times = inflate_errors(times, self.ttv_beta)
         self.ttv_stats = ttv_statistics(self.ttv_times)
         self.ttv_source = source
         self._ttv_lc = (np.asarray(time), np.asarray(flux))

@@ -49,7 +49,7 @@ _GP_JOINT_IGNORED_OPTIONS = (
     "gp_kernel_size",
 )
 # Searches whose signal the strictly periodic joint model absorbs into the GP trend.
-_GP_JOINT_INCOMPATIBLE_SEARCHES = ("ttv_search", "precession_search")
+_GP_JOINT_INCOMPATIBLE_SEARCHES = ("precession_search",)
 
 
 def _check_gp_joint_options(ctx: typer.Context) -> None:

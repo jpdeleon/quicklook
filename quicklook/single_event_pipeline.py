@@ -221,7 +221,7 @@ class SingleEventMixin:
         )
         fast = is_fast_rotator(time, raw)
         self.se_window, self.se_window_reason = choose_window(
-            float(self.window_length), rho_star, user_set, fast
+            float(self.window_length) or 0.5, rho_star, user_set, fast
         )
         full_grid = duration_grid(longest_segment(time), _cadence(time), rho_star)
         durations = self._search_durations(full_grid)

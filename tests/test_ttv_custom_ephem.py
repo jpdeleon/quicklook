@@ -106,3 +106,14 @@ def test_summary_row_names_the_custom_source():
     ql.run_ttv_search()
     rows = dict(ql._ttv_candidate_rows())
     assert rows["TTV source"] == "custom ephemeris"
+
+
+def test_joint_gp_custom_ephemeris_times_native_flux_with_wrong_tls_seed():
+    ql = _ql()
+    ql.flatten_method = "gp-joint"
+    ql.flat_lc = ql.raw_lc[::20]  # discovery grid deliberately undersamples ingress
+    stats = ql.run_ttv_search()
+    assert stats.n == N_TRANSITS
+    assert ql.ttv_source == "custom"
+    assert abs(stats.ephemeris.period - PERIOD) < 1e-3
+    np.testing.assert_array_equal(ql._ttv_lc[0], ql.raw_lc.time.value)

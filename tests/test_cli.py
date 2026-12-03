@@ -105,7 +105,7 @@ def test_run_aborts_on_headless_without_save():
 
 @pytest.mark.parametrize(
     ("extra", "flatten_method"),
-    [([], None), (["--flatten-method", "gp-joint"], "gp-joint")],
+    [([], None), (["--flatten-method", "gp-joint", "--ttv-search"], "gp-joint")],
     ids=["default", "gp-joint"],
 )
 def test_run_with_save_skips_headless_check(monkeypatch, extra, flatten_method):
@@ -136,7 +136,6 @@ def test_run_with_save_skips_headless_check(monkeypatch, extra, flatten_method):
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--ttv-search"],
         ["--precession-search"],
         ["--window-length", "0.5"],
         ["--edge-cutoff", "0.2"],

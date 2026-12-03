@@ -419,11 +419,11 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             window_t14_multiplier = 5.0
         if not math.isfinite(window_t14_multiplier) or window_t14_multiplier <= 0:
             raise InvalidInputError("window_t14_multiplier must be finite and positive")
-        if flatten_method == "gp-joint" and (ttv_search or precession_search):
+        if flatten_method == "gp-joint" and precession_search:
             # The joint GP is fit against a strictly periodic, fixed-depth transit
             # model, so it absorbs timing and depth changes into the trend.
             raise InvalidInputError(
-                "flatten_method='gp-joint' cannot be combined with ttv_search or "
+                "flatten_method='gp-joint' cannot be combined with "
                 "precession_search; use a Wotan method such as biweight instead"
             )
         # start timer
