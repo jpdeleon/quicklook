@@ -2978,7 +2978,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             ax.text(
                 0.5,
                 0.5,
-                "Neighbor check skipped\n(no TESS TPF for this target)",
+                "Neighbor check skipped\n(TESS pixel file could not be loaded)"
+                if self.neighbor_check
+                else "Neighbor check disabled for this run",
                 ha="center",
                 va="center",
                 transform=ax.transAxes,
