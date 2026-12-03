@@ -63,6 +63,26 @@ def test_noise_scale_keeps_plausible_values_and_floors_chance_lows():
     assert ttv_gp._noise_scale(0.0, 800) > floor
 
 
+def test_epochs_rejected_after_the_fit_are_refit_without(monkeypatch):
+    # Epoch 8 sits just beyond +-delta: it seeds at the edge, the fit pins it
+    # there and the edge cut rejects it. The shared shape is then refit
+    # without its partial transit.
+    shifts = np.r_[np.zeros(8), 1.05 * SYN_DUR]
+    t, f, e = _synthetic(shifts)
+    sizes = []
+    real = ttv_gp._solve
+
+    def spy(windows, *args):
+        sizes.append(len(windows))
+        return real(windows, *args)
+
+    monkeypatch.setattr(ttv_gp, "_solve", spy)
+    times, _ = fit_gp_times(t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE)
+    assert sizes == [9, 8]
+    assert sorted(m.epoch for m in times) == list(range(8))
+    assert abs(times[0].depth - 3e-3) < 3e-4
+
+
 def test_too_few_cadences_return_no_plot_flux():
     t = np.arange(5.0)
     assert fit_gp_times(t, np.ones(5), np.full(5, 1e-3), 3.0, 1.0, 0.1, 0.1, None) == ((), None)

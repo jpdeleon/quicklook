@@ -1,6 +1,7 @@
 """Native-cadence transit timing with a shared shape and a fixed rotation covariance."""
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 from loguru import logger
@@ -12,6 +13,7 @@ from .ttv import (
     DURATION_RANGE,
     INGRESS_FRACTION,
     TransitTime,
+    _EDGE_FRACTION,
     _covered,
     _usable_tc_err,
     snr_threshold,
@@ -21,6 +23,7 @@ _MIN_POINTS = 10  # cadences needed for the light curve, the GP fit and each win
 _FIT_ATTEMPTS = 2  # the first L-BFGS-B run plus one restart from where it stopped
 # Lowest covariance scale a window may claim, as a quantile of chi2 / dof under the GP.
 _SCALE_FLOOR_QUANTILE = 0.01
+_WINDOW_MARGIN_DURATIONS = 2.5  # baseline beyond +-delta in each likelihood window
 
 
 def integrated_trapezoid(time, center, duration, exposure):
@@ -106,24 +109,57 @@ def _fit_shared_shape(windows, cost, start, limit):
     )
 
 
-def _optimize(windows, cost, shifts, limit):
+def _optimize(windows, cost, start, limit):
     """Shared-shape fit, restarted from where L-BFGS-B stopped if it did not converge.
 
     Central-difference gradients and a tight ftol can end a usable fit on a
     line-search failure or the iteration cap; a restart clears the curvature
-    memory. Returns None, with a warning, when no attempt converges.
+    memory. Returns the last attempt, converged or not.
     """
-    start = np.r_[1.0, 1.0, shifts]
     for _ in range(_FIT_ATTEMPTS):
         fit = _fit_shared_shape(windows, cost, start, limit)
         if fit.success:
-            return fit
+            break
         start = fit.x
-    logger.warning(
-        f"GP timing: the shared-shape fit over {len(windows)} epochs did not converge "
-        f"after {_FIT_ATTEMPTS} attempts ({fit.message}); no transits timed."
-    )
-    return None
+    return fit
+
+
+class _Solution(NamedTuple):
+    depth: float  # in units of the cost function's depth scale
+    width: float  # in units of the input duration
+    shifts: np.ndarray  # per-window centers, in units of the input duration
+    variances: np.ndarray  # per-window center variances, same units squared
+
+
+def _solve(windows, cost, baseline, start, limit):
+    """Shared shape, centers and timing variances; ``(None, reason)`` on failure."""
+    fit = _optimize(windows, cost, start, limit)
+    if not fit.success:
+        return None, (
+            f"the shared-shape fit over {len(windows)} epochs did not converge "
+            f"after {_FIT_ATTEMPTS} attempts ({fit.message})"
+        )
+    depth, width, shifts = fit.x[0], fit.x[1], fit.x[2:]
+    variances = _timing_variances(windows, cost, baseline, depth, width, shifts)
+    if variances is None:
+        return None, "the timing information matrix is not positive definite"
+    return _Solution(depth, width, shifts, np.asarray(variances)), None
+
+
+def _window_half(delta, duration, period):
+    """Half-width (days) of the likelihood window around each predicted center:
+    +-delta plus ``_WINDOW_MARGIN_DURATIONS`` input durations of baseline, never
+    reaching the next epoch's window."""
+    return min(delta + _WINDOW_MARGIN_DURATIONS * duration, period / 2)
+
+
+def _windows(time, flux, error, centers, half, baseline):
+    """Yield a _Window, with its no-transit log likelihood, per covered center."""
+    for n, center in centers:
+        region = slice(*np.searchsorted(time, [center - half, center + half]))
+        t, y, dy = time[region] - center, flux[region], error[region]
+        if len(t) >= _MIN_POINTS:
+            yield _Window(n, t, y, dy, baseline.log_likelihood(t, y, dy))
 
 
 def _noise_scale(chi2, dof):
@@ -202,7 +238,6 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
     baseline, _ = RotationBaseline.fit(time, flux, error, use=outside, use_threads=1)
     depth_scale = np.median(error)
     limit = delta / duration
-    windows, guesses = [], []
     threshold = snr_threshold(delta, duration)
 
     def cost(w, depth, width, shift):
@@ -210,14 +245,28 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
         ll = baseline.log_likelihood(w.time, w.flux + depth * depth_scale * model, w.error)
         return w.null - ll
 
-    for n in np.unique(epoch):
-        center = t0 + n * period
-        half = min(delta + 2.5 * duration, period / 2)
-        region = slice(*np.searchsorted(time, [center - half, center + half]))
-        t, y, dy = time[region] - center, flux[region], error[region]
-        if len(t) < _MIN_POINTS:
-            continue
-        w = _Window(n, t, y, dy, baseline.log_likelihood(t, y, dy))
+    def measure(windows, solution):
+        """A TransitTime per window, or None where an acceptance cut fails."""
+        dur = duration * solution.width
+        out = []
+        for w, shift, variance in zip(windows, solution.shifts, solution.variances):
+            tc = t0 + w.epoch * period + shift * duration
+            tc_err = duration * np.sqrt(variance)
+            snr = np.sqrt(max(0, -2 * cost(w, solution.depth, solution.width, shift)))
+            accepted = (
+                abs(shift) < _EDGE_FRACTION * limit
+                and snr >= threshold
+                and _usable_tc_err(tc_err, delta)
+                and _covered(w.time, shift * duration, dur, cadence)
+            )
+            depth = solution.depth * depth_scale
+            out.append(TransitTime(int(w.epoch), tc, tc_err, dur, depth, snr) if accepted else None)
+        return out
+
+    centers = [(n, t0 + n * period) for n in np.unique(epoch)]
+    half = _window_half(delta, duration, period)
+    windows, guesses = [], []
+    for w in _windows(time, flux, error, centers, half, baseline):
         best = _seed(w, cost, limit, duration, cadence, threshold)
         if best is not None:
             windows.append(w)
@@ -228,32 +277,28 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
 
     _, depths, shifts = np.array(guesses).T
     depth_scale *= np.median(depths)  # keep both shape parameters near unity
-    fit = _optimize(windows, cost, shifts, limit)
-    if fit is None:
+    solution, reason = _solve(windows, cost, baseline, np.r_[1.0, 1.0, shifts], limit)
+    if solution is None:
+        logger.warning(f"GP timing: {reason}; no transits timed.")
         return (), None
-    depth, width = fit.x[:2]
-    variances = _timing_variances(windows, cost, baseline, depth, width, fit.x[2:])
-    if variances is None:
-        logger.warning(
-            "GP timing: the timing information matrix is not positive definite; no transits timed."
-        )
-        return (), None
-    times = []
+    measured = measure(windows, solution)
+    keep = np.array([m is not None for m in measured])
+    if 0 < keep.sum() < len(windows):
+        # Epochs that fail the cuts should not shape the shared depth and duration.
+        kept = [w for w, k in zip(windows, keep) if k]
+        start = np.r_[solution.depth, solution.width, solution.shifts[keep]]
+        refit, reason = _solve(kept, cost, baseline, start, limit)
+        if refit is None:
+            logger.warning(
+                f"GP timing: refit without the {len(windows) - len(kept)} rejected epochs "
+                f"failed ({reason}); reporting the fit over all epochs."
+            )
+        else:
+            measured = measure(kept, refit)
+    times = tuple(m for m in measured if m is not None)
     signal = np.zeros_like(flux)
-    for w, shift, variance in zip(windows, fit.x[2:], variances):
-        tc_err = duration * np.sqrt(variance)
-        tc = t0 + w.epoch * period + shift * duration
-        dur = duration * width
-        snr = np.sqrt(max(0, -2 * cost(w, depth, width, shift)))
-        if (
-            abs(shift) >= 0.98 * limit
-            or snr < threshold
-            or not _usable_tc_err(tc_err, delta)
-            or not _covered(w.time, shift * duration, dur, cadence)
-        ):
-            continue
-        times.append(TransitTime(int(w.epoch), tc, tc_err, dur, depth * depth_scale, snr))
-        sel = epoch == w.epoch
-        signal[sel] = depth * depth_scale * integrated_trapezoid(time[sel], tc, dur, exposure)
+    for m in times:
+        sel = epoch == m.epoch
+        signal[sel] = m.depth * integrated_trapezoid(time[sel], m.tc, m.duration, exposure)
     trend = baseline.trend(time, flux + signal, error, threads=1)
-    return tuple(times), (time, flux - trend + 1)
+    return times, (time, flux - trend + 1)

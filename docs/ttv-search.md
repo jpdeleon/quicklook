@@ -289,7 +289,9 @@ epochs. Reported timing errors propagate shared-shape uncertainty and use the
 residual scatter within each window, conditional on the GP hyperparameters.
 A window may report less scatter than the GP predicts, but never less than
 the 1% tail of what the GP allows for that many cadences, so a short window
-that is quiet by chance cannot shrink its error.
+that is quiet by chance cannot shrink its error. Epochs that fail the SNR,
+edge, error or coverage cuts after the fit are dropped and the shared depth
+and duration are refit once without them.
 The aligned-transit panel uses the fitted baseline for display. The raw-flux
 cubic diagnostic provides an independent timing comparison where its cadence
 and window coverage criteria are met.
