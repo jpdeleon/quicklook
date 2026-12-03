@@ -78,8 +78,10 @@ def test_non_periodic_tls_signal_is_not_timed():
     assert np.isnan(r["ttv_pvalue"])
 
 
-def test_periodic_signal_with_ttvs_is_detected():
+@pytest.mark.parametrize("method", ["biweight", "gp-joint"])
+def test_periodic_signal_with_ttvs_is_detected(method):
     ql = _ql(SINUSOID)
+    ql.flatten_method = method
     stats = ql.run_ttv_search()
     r = ql.tls_results
     assert stats.detected and r["ttv_detected"] is True
@@ -160,13 +162,15 @@ def test_iterative_search_runs_on_the_fitted_time_mask():
 # --- chaining single events -----------------------------------------------------------
 
 
-def test_three_chained_single_events_make_a_periodic_ttv_target():
+@pytest.mark.parametrize("method", ["biweight", "gp-joint"])
+def test_three_chained_single_events_make_a_periodic_ttv_target(method):
     shifts = [0.0, 0.06, -0.05, 0.03]
     lc = _lc(shifts, period=20.0, t0=5.0, dur=0.2, depth=4e-3, span=70.0)
     ql = _ql(sde=4.0)
     ql.single_event_search = True
     ql.flat_lc = ql.raw_lc = lc
-    ql.window_length = 0.5
+    ql.flatten_method = method
+    ql.window_length = 0.0 if method == "gp-joint" else 0.5
     ql.run_ttv_search()
     ql.run_single_event_search()
     assert len(ql.unexplained_events) >= 3

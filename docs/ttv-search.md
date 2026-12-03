@@ -272,3 +272,112 @@ SNR 3 cut accepts 11%. The cut applied is saved as `ttv_snr_min` next to
 A wider window cannot recover transits that are too shallow to detect one at
 a time (TOI-1408 c, for example, is 87 ppm deep). Those need a search that
 stacks transits along a non-linear ephemeris (QATS) or a photodynamical model.
+
+### Joint rotation-GP timing on variable stars
+
+Combine `--flatten-method gp-joint` and `--ttv-search` to fit transit times
+on raw photometry at native cadence, including 20 s observations. The timing
+seed follows the usual order of precedence (unmasked custom ephemeris, GP-TLS
+detection, or the optional single-event chain). Choose `--ttv-window` wide
+enough to include the expected timing excursions and leave out-of-transit
+photometry to constrain the stellar rotation covariance.
+
+The timing fit learns the GP hyperparameters once outside the possible transit
+windows. Each covered epoch has its own center and local GP likelihood. A
+trapezoid averaged over each exposure has a common depth and duration across
+epochs. Reported timing errors propagate shared-shape uncertainty and use the
+residual scatter within each window, conditional on the GP hyperparameters.
+A window may report less scatter than the GP predicts, but never less than
+the 1% tail of what the GP allows for that many cadences, so a short window
+that is quiet by chance cannot shrink its error. Epochs that fail the SNR,
+edge, error or coverage cuts after the fit are dropped and the shared depth
+and duration are refit once without them.
+The aligned-transit panel uses the fitted baseline for display. The raw-flux
+cubic diagnostic provides an independent timing comparison where its cadence
+and window coverage criteria are met.
+
+Injection tests on quality-filtered Kepler Q14/Q15 photometry of KIC 6184894
+and KIC 7303287 calibrate the errors. Across 375 timed injections, the
+residual divided by the reported error has a standard deviation of 1.00, and
+the nominal 68% intervals cover 72.8%. Regenerate both figures with
+`OPENBLAS_NUM_THREADS=1 python -m scripts.plot_ttv_gp_calibration`.
+
+![Aligned transits and recovered versus injected mid-times](img/ttv-gp-injection-recovery.png)
+
+![Timing residuals and interval coverage by quarter](img/ttv-gp-calibration.png)
+
+TOI-6109 b (about 1.9 ppt deep, P = 5.69 d, on a 40 ppt, 3 d rotator; Dattilo
+et al. 2025, arXiv:2509.15313) shows the method at its limit. Against the
+published linear ephemeris the sector 58 transits arrive about 3 h late,
+beyond the default +-1 duration window, so widen the window:
+
+```bash
+ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-joint \
+  --period-limits 0.1 50 --ttv-search --ttv-window 3 \
+  --custom-ephem 2458791.0538 0.001 5.690476 0.00001 1.75 0.2 --save
+```
+
+![TOI-6109 Quicklook report with joint-GP transit timing](img/ttv-gp-toi6109-report.png)
+
+Six transits are timed, with per-transit S/N 3.6 to 5.5. Against the published
+ephemeris they fall at +178 and +183 min in sector 58 and +4 to +32 min in
+sector 85. Epoch 193 (-74 min) is a false timing: its real, late transit runs
+into a 5 h data gap and fails the coverage check, so a noise dip just above the
+S/N threshold is fitted instead. Vetting rejects the TTV claim because the
+median per-transit S/N is below 10. The raw-flux cubic diagnostic and transit
+gallery below give the independent comparison; their visit means are relative
+to the run's own fitted linear ephemeris, not the published one.
+
+![TOI-6109 local cubic TTV diagnostic](img/ttv-gp-toi6109-diagnostics.png)
+
+![TOI-6109 individual-transit gallery](img/ttv-gp-toi6109-transits.png)
+
+A blind joint-GP search over 0.1-50 d does not find either planet first: TLS
+peaks at 28.9 d (SDE 19.2) on a single event at the start of sector 18. With
+`--iterative --max-planets 3` (no `--custom-ephem`), the second candidate is
+planet b at 5.6897 d (SDE 14.3), with a smeared 1.15 ppt depth:
+
+![TOI-6109 b recovered as the second iterative candidate](img/ttv-gp-toi6109-iterative-b.png)
+
+Planet c (P = 8.54 d) is not recovered. Masking b with `--mask-ephem` and
+searching iteratively gives 40.16 d (SDE 10.0) as the second candidate. Its
+epoch coincides with one transit of c, but the fold is noise:
+
+![Second iterative candidate with b masked: no recovery of c](img/ttv-gp-toi6109-masked-b.png)
+
+Three things work against the blind search here. Hour-scale TTVs between
+sectors smear a strictly periodic fold. `--mask-ephem` masks one T14 around
+the linear ephemeris, so b's late sector 58 transits leak through. And the
+sectors are only median-normalized before stitching: a single rotation GP,
+with one amplitude and one mean, models all three sectors, although the
+variability roughly doubles in sector 85. Dattilo et al. recover both planets
+with BLS on Notch/LOCoR-detrended data over 0.5-30 d.
+
+Giving each sector (`--gp-segment-gap 10`) or each orbit (`--gp-segment-gap 0.5`)
+its own GP filter and mean does not change this. b is again the second
+iterative candidate (5.6897 d, SDE 12.5), and c is not found with or without
+b masked. In every run the top candidates are seeded by a ramp of about
+13 ppt over the first ~2 h of sector 18 (BTJD 1790.66-1790.75), which neither
+the rotation GP nor the per-segment polynomial absorbs.
+
+Trimming 0.25 d from every edge of the data and of gaps longer than 1 d
+(`--edge-cutoff 0.25`) removes that ramp, and the blind search then recovers both
+planets:
+
+| Run (`--period-limits 0.1 50 --iterative --max-planets 3 --edge-cutoff 0.25`) | Candidate 1 | Candidate 2 | Candidate 3 |
+|---|---|---|---|
+| blind | **b** 5.6896 d, SDE 12.4 | 31.24 d, SDE 10.7 | **c** 8.5397 d, SDE 13.2 |
+| b masked (`--custom-ephem ... --mask-ephem`) | 25.99 d, SDE 10.8 | 32.44 d, SDE 12.1 | **c** 8.5397 d, SDE 11.9 |
+| b masked, `--gp-segment-gap 10` | 35.58 d, SDE 10.0 | 31.94 d, SDE 11.2 | **c** 8.5397 d, SDE 13.3 |
+
+c's TLS mid-time lands 3.5 h before the paper's T0 projected onto sector 18,
+consistent with its TTVs; its fold is 1.4 ppt deep against the paper's 1.9 ppt.
+The long-period candidates are not real: each folds a few residual edge or
+gap features.
+
+```shell
+ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-joint \
+  --period-limits 0.1 50 --iterative --max-planets 3 --edge-cutoff 0.25 --save
+```
+
+![TOI-6109 c recovered as the third iterative candidate with --edge-cutoff 0.25](img/ttv-gp-toi6109-edge-cutoff-c.png)
