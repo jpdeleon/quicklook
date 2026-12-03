@@ -119,7 +119,9 @@ def test_run_with_save_skips_headless_check(monkeypatch):
     monkeypatch.setattr(tql_mod, "TessQuickLook", FakeQuickLook)
     monkeypatch.delenv("DISPLAY", raising=False)
 
-    result = runner.invoke(app, ["run", "--name", "TOI-6109", "--flatten-method", "gp-joint", "--save"])
+    result = runner.invoke(
+        app, ["run", "--name", "TOI-6109", "--flatten-method", "gp-joint", "--save"]
+    )
 
     assert result.exit_code == 0, result.output
     assert calls["flatten_method"] == "gp-joint"

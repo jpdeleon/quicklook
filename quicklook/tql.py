@@ -547,7 +547,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             flat_time = self.flat_lc.time.value
             self._flat_time_min, self._flat_time_max = flat_time.min(), flat_time.max()
             if Porb_limits is None:
-                self.Porb_max = default_period_ceiling(self._flat_time_max - self._flat_time_min, extend_period_ceiling)
+                self.Porb_max = default_period_ceiling(
+                    self._flat_time_max - self._flat_time_min, extend_period_ceiling
+                )
             self._check_cancel("before TLS transit search")
             self.run_tls()
         self.run_epoch_check()
