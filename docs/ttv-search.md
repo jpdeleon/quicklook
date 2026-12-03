@@ -295,3 +295,13 @@ and duration are refit once without them.
 The aligned-transit panel uses the fitted baseline for display. The raw-flux
 cubic diagnostic provides an independent timing comparison where its cadence
 and window coverage criteria are met.
+
+Injection tests on quality-filtered Kepler Q14/Q15 photometry of KIC 6184894
+and KIC 7303287 calibrate the errors. Across 375 timed injections, the
+residual divided by the reported error has a standard deviation of 1.00, and
+the nominal 68% intervals cover 72.8%. Regenerate both figures with
+`OPENBLAS_NUM_THREADS=1 python -m scripts.plot_ttv_gp_calibration`.
+
+![Aligned transits and recovered versus injected mid-times](img/ttv-gp-injection-recovery.png)
+
+![Timing residuals and interval coverage by quarter](img/ttv-gp-calibration.png)
