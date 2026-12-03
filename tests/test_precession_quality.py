@@ -19,7 +19,13 @@ from test_precession import (
 )
 
 from quicklook import precession
-from quicklook.precession import SectorSpan, assess_precession, search_precession
+from quicklook.precession_quality import corrupted_windows
+from quicklook.precession import (
+    SectorSpan,
+    assess_precession,
+    extract_sector_transits,
+    search_precession,
+)
 
 pytest.importorskip("pizzetti")
 
@@ -140,3 +146,48 @@ def test_low_impact_parameter_is_flagged_but_does_not_block(b, flagged):
 
     assert ("low_b" in result.flags) is flagged
     assert "low_b" not in precession.BLOCKING_FLAGS
+
+
+def _with_excursion(drop, side=(0.0, 0.4)):
+    """Stitched data with one transit window of sector 2 offset on one side."""
+    time, flux, err, spans = _stitched(0.0)
+    center = T0 + (np.ceil((spans[1].tmin - T0) / PERIOD) + 1) * PERIOD
+    window = (time - center > side[0] * PERIOD) & (time - center < side[1] * PERIOD)
+    assert window.any()
+    return time, np.where(window, flux - drop, flux), err, spans, center
+
+
+def _extract(time, flux, err, spans):
+    return extract_sector_transits(time, flux, err, spans, PERIOD, T0, _duration())
+
+
+def test_excursion_deeper_than_the_transit_drops_only_that_window():
+    time, flux, err, spans, center = _with_excursion(5 * RP**2)
+    clean = _extract(*_stitched(0.0))
+
+    sectors = _extract(time, flux, err, spans)
+
+    assert [s.n_transits for s in sectors][1] == clean[1].n_transits - 1
+    assert not np.any(np.abs(sectors[1].time - center) < _duration())
+    assert [s.time.size for s in sectors][::2] == [s.time.size for s in clean][::2]
+
+
+def test_transit_sized_offset_is_kept_as_it_may_be_a_timing_variation():
+    time, flux, err, spans, _ = _with_excursion(RP**2)
+
+    sectors = _extract(time, flux, err, spans)
+
+    assert [s.time.size for s in sectors] == [s.time.size for s in _extract(*_stitched(0.0))]
+
+
+def test_shifted_transits_are_kept_when_most_windows_miss_the_transit():
+    duration, depth = 0.1, 0.01
+    phase = np.linspace(-0.25, 0.25, 251)
+    rng = np.random.default_rng(0)
+    windows = [(phase, 1 + rng.normal(0, 3e-4, phase.size), 1.0, 3e-4) for _ in range(12)]
+    # Large timing variations: two transits land outside the central duration.
+    for k, shift in ((3, 0.15), (8, -0.15)):
+        flux = windows[k][1] - depth * (np.abs(phase - shift) < duration / 2)
+        windows[k] = (phase, flux, 1.0, 3e-4)
+
+    assert not any(corrupted_windows(windows, duration))

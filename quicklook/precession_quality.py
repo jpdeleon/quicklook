@@ -16,7 +16,11 @@ from scipy.optimize import least_squares
 MIN_B_ERR = 1e-6  # a smaller error is a degenerate covariance, not a measurement
 MIN_DETECTION_DELTA_CHI2 = 25.0  # transit model against a flat line (5 sigma)
 BOUND_FRACTION = 0.99  # |dt0| beyond this fraction of its bound is "at the bound"
-PROFILE_STEPS = 20  # bisection steps for the profile error
+PROFILE_STEPS = 20
+CORRUPT_DEPTHS = 2.0  # times the deepest dip in any other window
+CORRUPT_SIGMA = 5.0
+MIN_SIDE_POINTS = 3
+MEDIAN_ERR_FACTOR = 1.2533  # standard error of a median, in sigma / sqrt(n)  # bisection steps for the profile error
 
 
 def detection_delta_chi2(flux: np.ndarray, flux_err: np.ndarray, chi2_model: float) -> float:
@@ -71,3 +75,44 @@ def profile_b_error(
         middle = 0.5 * (low + high)
         low, high = (low, middle) if chi2(middle) >= target else (middle, high)
     return float(max(high - b_best, MIN_B_ERR))
+
+
+def _deepest_bin(phase, flux, duration: float) -> float:
+    """Lowest median flux in bins half a duration wide, wherever the transit is."""
+    bins = np.floor(phase / (0.5 * duration)).astype(int)
+    medians = [
+        np.median(flux[bins == b])
+        for b in np.unique(bins)
+        if np.count_nonzero(bins == b) >= MIN_SIDE_POINTS
+    ]
+    return float(min(medians)) if medians else float(np.median(flux))
+
+
+def corrupted_windows(windows, duration: float) -> tuple:
+    """Flag transit windows with a baseline excursion no transit could cause.
+
+    ``windows`` is a sequence of ``(phase, flux, level, scatter)``, one per
+    transit, with ``phase`` in days from the expected mid-time. A window is
+    flagged when, on either side more than one duration from mid-transit, the
+    median is more than ``CORRUPT_DEPTHS`` times further from the level than the
+    deepest dip of any other window. A mistimed transit is only as deep as the
+    others, so large timing variations (which leave many windows empty) are safe.
+    """
+    depths = [level - _deepest_bin(phase, flux, duration) for phase, flux, level, _ in windows]
+    if len(depths) < 2:
+        return (False,) * len(depths)
+    ranked = np.argsort(depths)[::-1]
+
+    def is_corrupted(index, phase, flux, level, scatter) -> bool:
+        depth = max(depths[ranked[1] if index == ranked[0] else ranked[0]], 0.0)
+        for side in (phase < -duration, phase > duration):
+            n = np.count_nonzero(side)
+            if n < MIN_SIDE_POINTS:
+                continue
+            offset = abs(np.median(flux[side]) - level)
+            noise = CORRUPT_SIGMA * MEDIAN_ERR_FACTOR * scatter / np.sqrt(n)
+            if offset > max(CORRUPT_DEPTHS * depth, noise):
+                return True
+        return False
+
+    return tuple(is_corrupted(i, *window) for i, window in enumerate(windows))

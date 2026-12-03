@@ -77,6 +77,14 @@ Geometry (circular orbit): `b = (a/Rs) cos i`, so
 `di/dt = -(db/dt) / ((a/Rs) sin i)`. Only `|b|` is measurable, so a trend that
 passes through `b = 0` looks like a V.
 
+## Corrupted transit windows
+
+A transit window is dropped, with a warning, when the data more than one
+duration before or after mid-transit sit more than twice as far from the
+sector's baseline (and more than 5σ) as the deepest dip in any other window. A
+mistimed transit is only as deep as the others, so it is kept. Smaller steps,
+isolated outliers, and two equally bad windows are not removed.
+
 ## Sector quality
 
 A sector is left out of the trend fits, and listed in the verdict and in

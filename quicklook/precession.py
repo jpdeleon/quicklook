@@ -33,11 +33,13 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional, Sequence
 
 import numpy as np
+from loguru import logger
 from scipy.linalg import solve_triangular
 from scipy.optimize import least_squares
 
 from quicklook.precession_quality import (
     MIN_B_ERR,
+    corrupted_windows,
     detection_delta_chi2,
     profile_b_error,
     sector_quality,
@@ -289,6 +291,55 @@ def extract_sector_transits(
                 cadence=float(np.median(np.diff(time[sel]))),
                 n_transits=int(np.unique(epochs).size),
                 t_mid=float(np.median(time[intr])),
+            )
+        )
+    return _drop_corrupted_windows(tuple(out), period, t0, duration, offsets)
+
+
+def _drop_corrupted_windows(sectors, period, t0, duration, offsets) -> tuple:
+    """Sectors without the transit windows ``corrupted_windows`` flags."""
+    keys, windows = [], []
+    for i, sector in enumerate(sectors):
+        epochs = np.rint((sector.time - t0) / period)
+        shift = np.array([offsets.get(int(e), 0.0) for e in epochs])
+        phase = _phase(sector.time, period, t0) - shift
+        outside = np.abs(phase) > duration
+        if not np.any(outside):
+            continue
+        level = np.median(sector.flux[outside])
+        # Point-to-point scatter, which a step in the baseline does not inflate.
+        scatter = _robust_std(np.diff(sector.flux)) / np.sqrt(2)
+        for epoch in np.unique(epochs):
+            sel = epochs == epoch
+            keys.append((i, sel, int(epoch)))
+            windows.append((phase[sel], sector.flux[sel], level, scatter))
+    bad = [key for key, flag in zip(keys, corrupted_windows(windows, duration)) if flag]
+    out = []
+    for i, sector in enumerate(sectors):
+        dropped = [(sel, epoch) for j, sel, epoch in bad if j == i]
+        if not dropped:
+            out.append(sector)
+            continue
+        epochs = [epoch for _, epoch in dropped]
+        logger.warning(
+            f"Precession search: sector {sector.span.sector}: dropped {len(epochs)} transit "
+            "window(s) with a baseline excursion deeper than any transit."
+        )
+        keep = ~np.logical_or.reduce([sel for sel, _ in dropped])
+        time = sector.time[keep]
+        phase = _phase(time, period, t0)
+        in_transit = np.abs(phase) < 0.5 * duration
+        if np.count_nonzero(in_transit) < MIN_IN_TRANSIT_POINTS:
+            continue
+        out.append(
+            replace(
+                sector,
+                time=time,
+                flux=sector.flux[keep],
+                flux_err=sector.flux_err[keep],
+                n_transits=int(np.unique(np.rint((time[in_transit] - t0) / period)).size),
+                t_mid=float(np.median(time[in_transit])),
+                timing_offsets=tuple(t for t in sector.timing_offsets if t[0] not in epochs),
             )
         )
     return tuple(out)
