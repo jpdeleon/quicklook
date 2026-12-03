@@ -46,7 +46,8 @@ def plot_precession(result: PrecessionResult, title: str = "") -> pl.Figure:
     """Three stacked panels; the b panel carries the static/linear/quadratic fits.
 
     Sectors with ``b_err > MAX_PLOTTED_B_ERR`` are left out of every panel (and
-    named in the figure). The trend fits and the verdict still use all sectors.
+    named in the figure), as are sectors excluded for their ``quality``.
+    Excluded sectors are not used by the trend fits; the others are.
     """
     panels = (
         ("b", "b_err", 1.0, "impact parameter b"),
@@ -58,7 +59,7 @@ def plot_precession(result: PrecessionResult, title: str = "") -> pl.Figure:
         f"({result.significance:.1f}σ, ΔBIC={result.delta_bic:.1f})"
     )
     fits = result.sector_fits
-    shown = tuple(f for f in fits if f.b_err <= MAX_PLOTTED_B_ERR)
+    shown = tuple(f for f in fits if f.b_err <= MAX_PLOTTED_B_ERR and not f.quality)
     hidden = tuple(f for f in fits if f not in shown)
     return _plot_panels(result, panels, f"{title}  {headline}", shown, hidden)
 

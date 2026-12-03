@@ -7,6 +7,7 @@ import os
 
 os.environ.setdefault("MPLBACKEND", "Agg")
 
+from loguru import logger
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -268,3 +269,39 @@ def test_precession_discards_timings_from_another_ephemeris():
     ql._ttv_input_ephem = (PERIOD * 2, T0, _duration())
     ql.ttv_times = (SimpleNamespace(epoch=1, tc=T0 + PERIOD + 0.01, tc_err=0.001),)
     assert all(not f.epoch_offsets for f in ql.run_precession_search().sector_fits)
+
+
+def _without_third_transit(ql):
+    spans = ql._sector_spans
+    time = ql.flat_lc.time.value
+    flux = np.array(ql.flat_lc.flux.value, dtype=float)
+    gone = (time >= spans[2].tmin) & (time <= spans[2].tmax)
+    flux[gone] = 1 + np.random.default_rng(3).normal(0, NOISE, gone.sum())
+    ql.flat_lc = LightCurve(time=time, flux=flux, flux_err=ql.flat_lc.flux_err.value)
+    return ql
+
+
+def test_excluded_sectors_are_saved_and_suggest_a_ttv_search():
+    ql = _without_third_transit(_ql())
+    messages = []
+    sink = logger.add(messages.append, level="WARNING")
+    try:
+        ql.run_precession_search()
+    finally:
+        logger.remove(sink)
+
+    assert ql.tls_results["precession_excluded_sectors"] == "12:no_transit"
+    assert any("--ttv-search" in str(m) for m in messages)
+
+
+def test_clean_search_excludes_nothing_and_stays_quiet():
+    ql = _ql()
+    messages = []
+    sink = logger.add(messages.append, level="WARNING")
+    try:
+        ql.run_precession_search()
+    finally:
+        logger.remove(sink)
+
+    assert ql.tls_results["precession_excluded_sectors"] == ""
+    assert not any("--ttv-search" in str(m) for m in messages)
