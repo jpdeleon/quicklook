@@ -73,10 +73,10 @@ def eclipse_seed(time, flux, prior):
 
 def fit_binary(time, flux, error, exposure, prior):
     try:
-        import batman
+        import pizzetti
     except ImportError as exc:
         raise ImportError(
-            "Install quicklook-package[precession] for the batman eclipse model"
+            "Install quicklook-package[precession] for the pizzetti eclipse model"
         ) from exc
 
     period, epoch, sec_phase, widths, depths = eclipse_seed(time, flux, prior)
@@ -87,7 +87,7 @@ def fit_binary(time, flux, error, exposure, prior):
     )
     if fit.sum() < 25:
         raise ValueError("Insufficient eclipse coverage for a joint binary fit")
-    params = batman.TransitParams()
+    params = pizzetti.TransitParams()
     params.t0, params.per, params.rp, params.a = 0.0, period, 0.8, 10.0
     params.inc, params.ecc, params.w = 88.0, 0.0, 90.0
     params.limb_dark, params.u = "quadratic", [0.35, 0.25]
@@ -99,7 +99,7 @@ def fit_binary(time, flux, error, exposure, prior):
             models.append(
                 (
                     group,
-                    batman.TransitModel(
+                    pizzetti.TransitModel(
                         params, times[group], supersample_factor=7, exp_time=float(exp)
                     ),
                 )

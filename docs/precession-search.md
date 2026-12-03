@@ -59,7 +59,7 @@ had usable timings.
    keywords are recorded when sectors are stitched. Data within 1.5 T14 of each
    transit are kept per sector; sectors with fewer than 5 in-transit cadences
    are dropped.
-2. **Joint transit fit** (`batman`, circular orbit, quadratic limb darkening
+2. **Joint transit fit** (`pizzetti`, circular orbit, quadratic limb darkening
    fixed at (0.35, 0.25)). `a/Rs` and limb darkening are shared across sectors
    because they do not change with time. `Rp/Rs`, `b`, a mid-time offset and a
    flux baseline are free in each sector, so a shape change is not forced into
@@ -141,7 +141,7 @@ near-equal eclipses TLS usually finds `P/2`, which folds both eclipses
 together, so pass `--custom-ephem` in that case.
 
 **Model.** Two spherical, limb-darkened stars on a circular orbit. Each
-eclipse is a `batman` occultation of one star by an opaque disc (exact for
+eclipse is a `pizzetti` occultation of one star by an opaque disc (exact for
 any radius ratio, including an occulter larger than the star), diluted by the
 other star's light (`L = J k²`) and an optional fixed third light. Ellipsoidal
 variation and reflection are left out; the flattened light curve has mostly

@@ -50,7 +50,7 @@ def test_everest_preserves_transit_flags_and_raw_flux(everest_file):
 
 
 def test_single_target_cli_writes_independent_reductions(everest_file, tmp_path):
-    pytest.importorskip("batman")
+    pytest.importorskip("pizzetti")
     catalog = tmp_path / "eb.csv"
     catalog.write_text("target,period_days,epoch_bjd\nEPIC123456789,4,2454834\n")
     args = [
@@ -84,7 +84,7 @@ def test_single_target_cli_writes_independent_reductions(everest_file, tmp_path)
 
 
 def test_joint_fit_recovers_shallow_eclipses_from_grazing_seed():
-    pytest.importorskip("batman")
+    pytest.importorskip("pizzetti")
     from quicklook.circumbinary import fit_binary, phase_distance
 
     epoch = 2458000.0

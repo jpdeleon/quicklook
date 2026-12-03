@@ -60,16 +60,8 @@ jobs:
         # compile and write that cache at the same time, and a worker loading a
         # half-written entry segfaults inside the first TLS search
         # (intermittent; seen on ubuntu/3.10). Populate the cache serially
-        # first so workers only load it. Older TLS has no warmup module.
-        run: |
-          python -c "
-          try:
-              from transitleastsquares.warmup import warmup
-          except ImportError:
-              print('TLS has no warmup module; skipping')
-          else:
-              warmup()
-          "
+        # first so workers only load it.
+        run: python -c "from transitleastsquares.warmup import warmup; warmup()"
 
       - name: Run tests
         # --timeout converts a hung test (e.g. an unmocked network call) into a

@@ -10,7 +10,7 @@ Steps:
 
 1. ``extract_sector_transits`` keeps the data around each transit, split by
    sector, using the existing (TLS or custom) ephemeris.
-2. ``fit_sector_transits`` does one joint ``batman`` fit: shared ``a/Rs`` and
+2. ``fit_sector_transits`` does one joint ``pizzetti`` fit: shared ``a/Rs`` and
    limb darkening, with ``Rp/Rs``, ``b``, a mid-time offset and a baseline free
    per sector. Errors come from the Jacobian covariance, scaled up by the reduced
    chi^2. Derived quantities (``T14``, depth) come from draws of that covariance.
@@ -296,30 +296,30 @@ def transit_duration(period, a_rs, rp_rs, b):
         return period / np.pi * np.arcsin(np.clip(chord / (a_rs * sin_i), 0, 1))
 
 
-def import_batman():
-    """Import ``batman`` or explain how to install the optional extra."""
+def import_pizzetti():
+    """Import ``pizzetti`` or explain how to install the optional extra."""
     try:
-        import batman
+        import pizzetti
     except ModuleNotFoundError as exc:
-        if exc.name != "batman":
+        if exc.name != "pizzetti":
             raise
         raise ImportError(
-            "Precession fitting requires batman-package. "
+            "Precession fitting requires pizzetti. "
             "Install it with pip install 'quicklook-package[precession]'."
         ) from exc
-    return batman
+    return pizzetti
 
 
-def transit_model(batman, time, cadence: float, period: float, t0: float, ld) -> tuple:
-    """``(params, model)`` for a circular quadratic-LD batman model, supersampled if slow."""
-    params = batman.TransitParams()
+def transit_model(pizzetti, time, cadence: float, period: float, t0: float, ld) -> tuple:
+    """``(params, model)`` for a circular quadratic-LD pizzetti model, supersampled if slow."""
+    params = pizzetti.TransitParams()
     params.t0, params.per, params.rp, params.a = t0, period, 0.1, 10.0
     params.inc, params.ecc, params.w = 89.0, 0.0, 90.0
     params.limb_dark, params.u = "quadratic", list(ld)
     kwargs = (
         {"supersample_factor": SUPERSAMPLE, "exp_time": cadence} if cadence > LONG_CADENCE else {}
     )
-    return params, batman.TransitModel(params, time, **kwargs)
+    return params, pizzetti.TransitModel(params, time, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -327,7 +327,7 @@ class _TimingGroup:
     """Points of one sector that share a mid-time parameter ``theta[index]``.
 
     ``frozen`` only fixes the field bindings: ``_light_curve`` updates
-    ``params`` in place on every evaluation, as batman expects.
+    ``params`` in place on every evaluation, as pizzetti expects.
     """
 
     index: int
@@ -339,7 +339,7 @@ class _TimingGroup:
     model: Any
 
 
-def _make_models(sectors, period: float, t0: float, ld, batman) -> list:
+def _make_models(sectors, period: float, t0: float, ld, pizzetti) -> list:
     # One timing group occupies the original sector dt0 slot. Additional
     # independent centers follow all the sector blocks in the parameter vector.
     next_index = 1 + 4 * len(sectors)
@@ -356,7 +356,7 @@ def _make_models(sectors, period: float, t0: float, ld, batman) -> list:
             if j:
                 next_index += 1
             params, model = transit_model(
-                batman, sector.time[mask] - offset, sector.cadence, period, t0, ld
+                pizzetti, sector.time[mask] - offset, sector.cadence, period, t0, ld
             )
             sector_models.append(
                 _TimingGroup(
@@ -504,8 +504,8 @@ def fit_sector_transits(
 
 
 def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior, seed):
-    batman = import_batman()
-    models = _make_models(sectors, period, t0, limb_darkening, batman)
+    pizzetti = import_pizzetti()
+    models = _make_models(sectors, period, t0, limb_darkening, pizzetti)
     res = _best_fit(sectors, models, period, t0, duration, a_rs_prior)
     cov = covariance(res)
     err = np.sqrt(np.clip(np.diag(cov), 0, None))
@@ -535,7 +535,7 @@ def _joint_transit_fit(sectors, period, t0, duration, limb_darkening, a_rs_prior
             dt0_err = np.sqrt(max(0, weights @ cov[np.ix_(indices, indices)] @ weights))
         params.u = list(limb_darkening)
         fine = np.linspace(-0.01, 0.01, 21) + t0 + dt0
-        dense = batman.TransitModel(params, fine)
+        dense = pizzetti.TransitModel(params, fine)
         model_depth = 1 - float(np.min(_light_curve(params, dense, t0, a_rs, dt0, rp, b)))
         fits.append(
             SectorTransitFit(

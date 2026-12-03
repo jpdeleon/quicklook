@@ -17,7 +17,7 @@ from quicklook.precession import (
     PrecessionResult,
     _light_curve,
     extract_sector_transits,
-    import_batman,
+    import_pizzetti,
     transit_model,
 )
 from quicklook.precession_eb import EBPrecessionResult
@@ -148,9 +148,9 @@ def _binned(x, y, n_bins: int):
 
 def _fold_model(fit, a_rs, period, t0_eff, half, ld):
     """Best-fit transit curve of one sector on a fine phase grid (days from mid-transit)."""
-    batman = import_batman()
+    pizzetti = import_pizzetti()
     phase = np.linspace(-half, half, FOLD_MODEL_POINTS)
-    params, model = transit_model(batman, t0_eff + phase, fit.cadence, period, t0_eff, ld)
+    params, model = transit_model(pizzetti, t0_eff + phase, fit.cadence, period, t0_eff, ld)
     return phase, _light_curve(params, model, t0_eff, a_rs, 0.0, fit.rp_rs, fit.b)
 
 

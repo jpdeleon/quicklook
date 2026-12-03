@@ -1,7 +1,7 @@
 """Eclipsing-binary precession branch (#63): triple-star geometry, eclipse fits, verdict.
 
 Offline: synthetic detached-EB light curves (two limb-darkened spheres, built
-here directly with batman) in four sectors one year apart.
+here directly with pizzetti) in four sectors one year apart.
 """
 
 import numpy as np
@@ -20,7 +20,7 @@ from quicklook.precession_eb import (
     search_eb_precession,
 )
 
-batman = pytest.importorskip("batman")
+pizzetti = pytest.importorskip("pizzetti")
 
 PERIOD, T0 = 4.0, 1.0
 R1, R2 = 0.12, 0.10  # radii in units of a
@@ -38,10 +38,10 @@ def _duration():
 
 
 def _occultation(t, t0, rp, a_r, inc):
-    params = batman.TransitParams()
+    params = pizzetti.TransitParams()
     params.t0, params.per, params.rp, params.a, params.inc = t0, PERIOD, rp, a_r, inc
     params.ecc, params.w, params.limb_dark, params.u = 0.0, 90.0, "quadratic", LD
-    return batman.TransitModel(params, t).light_curve(params)
+    return pizzetti.TransitModel(params, t).light_curve(params)
 
 
 def _eb_flux(t, inc, third_light=0.0, sb=SB):
