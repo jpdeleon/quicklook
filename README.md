@@ -187,6 +187,14 @@ ql run --name TOI-125.01 --pipeline tglc --fluxtype psf --show-simbad --save
 
 > **Note:** Old-style `-save` / `-verbose` flags and the standalone
 > `read_tls` / `rank_tls` commands still work via automatic redirect.
+Use `ql run --name "HD 110082" --sector 27 --pipeline qlp --flatten-method gp-joint --save`
+to search raw flux with a rotation Gaussian process and a periodic transit model.
+This mode bins cadences shorter than nine minutes onto a ten-minute grid using
+inverse-variance weights. The GP trend supplies the flattened diagnostic panels,
+and iterative searches fit the GP again on the masked raw data. Output filenames
+include `gp-joint`. The existing `gp` method uses Wōtan to detrend before TLS.
+[Example output for HD 110082, sector 27 (QLP)](docs/img/hd110082-joint-gp.png).
+
 For exploratory single-sector young-star runs, `--adaptive` uses a fixed 0.5-day
 notch filter when the catalog or custom ephemeris lacks a positive finite T14.
 With a usable T14 it uses biweight at 5 × T14, switching to 3 × T14 when an

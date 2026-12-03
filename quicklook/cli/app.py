@@ -22,6 +22,7 @@ _BITMASK_CHOICES = {"none", "default", "hard", "hardest"}
 _FLATTEN_CHOICES = {
     "biweight",
     "gp",
+    "gp-joint",
     "medfilt",
     "median",
     "rspline",
