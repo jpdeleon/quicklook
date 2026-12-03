@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from loguru import logger
+from scipy import stats
 from scipy.optimize import minimize
 from transitleastsquares.gp import RotationBaseline
 
@@ -18,6 +19,8 @@ from .ttv import (
 
 _MIN_POINTS = 10  # cadences needed for the light curve, the GP fit and each window
 _FIT_ATTEMPTS = 2  # the first L-BFGS-B run plus one restart from where it stopped
+# Lowest covariance scale a window may claim, as a quantile of chi2 / dof under the GP.
+_SCALE_FLOOR_QUANTILE = 0.01
 
 
 def integrated_trapezoid(time, center, duration, exposure):
@@ -123,6 +126,16 @@ def _optimize(windows, cost, shifts, limit):
     return None
 
 
+def _noise_scale(chi2, dof):
+    """Window covariance scale chi2 / dof, floored at the expected low tail.
+
+    A quieter window can legitimately tighten the errors, but in a short window a
+    small chi2 is often chance. The scale is not allowed below the
+    ``_SCALE_FLOOR_QUANTILE`` quantile of chi2 / dof under the GP model itself.
+    """
+    return max(chi2 / dof, stats.chi2.ppf(_SCALE_FLOOR_QUANTILE, dof) / dof)
+
+
 def _timing_variances(windows, cost, baseline, depth, width, shifts):
     # Schur complement of the diagonal timing block. This propagates the
     # shared shape uncertainty without constructing a dense epoch-by-epoch matrix.
@@ -152,7 +165,7 @@ def _timing_variances(windows, cost, baseline, depth, width, shifts):
         # or quieter than the full-light-curve hyperparameters imply.
         zero_ll = baseline.log_likelihood(w.time, np.ones_like(w.flux), w.error)
         chi2 = 2 * (zero_ll - w.null + cost(w, *local))
-        local_scale = chi2 / (len(w.time) - 2)  # free window mean and time
+        local_scale = _noise_scale(chi2, len(w.time) - 2)  # free window mean and time
         shape_variance += local_scale * shape_block
         blocks.append((cross, local_scale / info[2, 2]))
     if np.min(np.linalg.eigvalsh(shape_info)) <= 0:

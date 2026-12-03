@@ -287,6 +287,9 @@ windows. Each covered epoch has its own center and local GP likelihood. A
 trapezoid averaged over each exposure has a common depth and duration across
 epochs. Reported timing errors propagate shared-shape uncertainty and use the
 residual scatter within each window, conditional on the GP hyperparameters.
+A window may report less scatter than the GP predicts, but never less than
+the 1% tail of what the GP allows for that many cadences, so a short window
+that is quiet by chance cannot shrink its error.
 The aligned-transit panel uses the fitted baseline for display. The raw-flux
 cubic diagnostic provides an independent timing comparison where its cadence
 and window coverage criteria are met.

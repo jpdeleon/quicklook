@@ -4,6 +4,7 @@ from itertools import product
 from pathlib import Path
 
 import numpy as np
+from scipy import stats
 
 from quicklook import ttv_gp
 from quicklook.ttv import trapezoid
@@ -49,6 +50,17 @@ def test_unconverged_shape_fit_restarts_from_where_it_stopped(monkeypatch):
     assert len(calls) == 2
     assert len(times) == 8
     assert detrended is not None
+
+
+def test_noise_scale_keeps_plausible_values_and_floors_chance_lows():
+    # A noisier window inflates its errors unchanged.
+    assert ttv_gp._noise_scale(30.0, 10) == 3.0
+    # A near-zero chi2 in a short window is floored at the 1% tail of chi2/dof.
+    floor = stats.chi2.ppf(ttv_gp._SCALE_FLOOR_QUANTILE, 8) / 8
+    assert ttv_gp._noise_scale(1e-6, 8) == floor
+    assert 0.1 < floor < 1
+    # Long windows allow less room below the GP's own noise.
+    assert ttv_gp._noise_scale(0.0, 800) > floor
 
 
 def test_too_few_cadences_return_no_plot_flux():
