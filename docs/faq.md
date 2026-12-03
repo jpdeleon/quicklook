@@ -26,7 +26,7 @@ The target has no TESS light curves for the specified pipeline and sector. Try:
 
 ### `No module named 'distutils'` (Python 3.12)
 
-The `batman-package` dependency imports `distutils`, which was removed in Python 3.12. Install `setuptools`:
+The optional GTLS GPU backend depends on `batman-package`, which imports `distutils`, which was removed in Python 3.12. Install `setuptools`:
 
 ```bash
 pip install setuptools

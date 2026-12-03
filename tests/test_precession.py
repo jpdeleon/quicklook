@@ -1,6 +1,6 @@
 """Precession search (#63): sector extraction, per-sector fits, trend tests, flags.
 
-Offline: synthetic batman light curves in four sectors spread over a few years.
+Offline: synthetic pizzetti light curves in four sectors spread over a few years.
 """
 
 import numpy as np
@@ -20,10 +20,28 @@ from quicklook.precession import (
     search_precession,
     systematics_flags,
     transit_duration,
+    transit_model,
     years_until_no_transit,
 )
 
-batman = pytest.importorskip("batman")
+pizzetti = pytest.importorskip("pizzetti")
+
+
+@pytest.mark.parametrize(
+    "rp, a_rs, inc, cadence, expected",
+    [
+        (0.1, 10, 87, 0, [0.991604561, 0.988819284, 0.989293280, 1.0]),
+        (0.12, 11, 85, 1 / 48, [0.999989670, 0.992942424, 0.997063773, 1.0]),
+        (1.2, 10, 88, 0, [0.331247725, 0.049273856, 0.139843671, 1.0]),
+    ],
+)
+def test_transit_flux_matches_reference(rp, a_rs, inc, cadence, expected):
+    """Reference fluxes from batman 2.5.3, including a grazing exposure and a stellar eclipse."""
+    t = 1.0 + np.array([-0.035, 0.0, 0.018, 0.3])
+    params, model = transit_model(pizzetti, t, cadence, 3.0, 1.0, (0.35, 0.25))
+    params.rp, params.a, params.inc = rp, a_rs, inc
+    np.testing.assert_allclose(model.light_curve(params), expected, atol=1e-8, rtol=0)
+
 
 PERIOD, T0, RP, A_RS = 3.0, 1.0, 0.1, 10.0
 CADENCE = 10 / 1440
@@ -39,11 +57,11 @@ def _duration(b=B_REF):
 
 def _sector_lc(start, b, seed, rp=RP, cadence=CADENCE):
     t = np.arange(start, start + SECTOR_DAYS, cadence)
-    params = batman.TransitParams()
+    params = pizzetti.TransitParams()
     params.t0, params.per, params.rp, params.a = T0, PERIOD, rp, A_RS
     params.inc = float(np.degrees(np.arccos(b / A_RS)))
     params.ecc, params.w, params.limb_dark, params.u = 0.0, 90.0, "quadratic", [0.35, 0.25]
-    flux = batman.TransitModel(params, t).light_curve(params)
+    flux = pizzetti.TransitModel(params, t).light_curve(params)
     rng = np.random.default_rng(seed)
     return t, flux + rng.normal(0, NOISE, t.size)
 

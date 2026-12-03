@@ -6,7 +6,7 @@ the eclipses deepen or fade (Zasche et al. 2023, V907 Sco, arXiv:2302.04613).
 This branch fits ``i`` in each TESS sector and tests for a secular trend.
 
 Model: two spherical, limb-darkened stars on a circular orbit. Each eclipse is
-a ``batman`` occultation of one star by an opaque disc (exact for any radius
+a ``pizzetti`` occultation of one star by an opaque disc (exact for any radius
 ratio, including an occulter larger than the star), diluted by the other
 star's light and an optional third light::
 
@@ -70,7 +70,7 @@ from quicklook.precession import (
     extract_sector_transits,
     fit_precession_model,
     fit_trend,
-    import_batman,
+    import_pizzetti,
     spread,
     transit_duration,
     transit_model,
@@ -297,13 +297,13 @@ def _residuals(theta, windows, models, period, t0, third_light) -> np.ndarray:
     return np.concatenate(chunks)
 
 
-def _make_eb_models(windows, period, t0, ld, batman) -> list:
+def _make_eb_models(windows, period, t0, ld, pizzetti) -> list:
     models = []
     for w in windows:
-        p = transit_model(batman, w.primary.time, w.primary.cadence, period, t0, ld)
+        p = transit_model(pizzetti, w.primary.time, w.primary.cadence, period, t0, ld)
         s = None
         if w.secondary is not None:
-            s = transit_model(batman, w.secondary.time, w.secondary.cadence, period, t0, ld)
+            s = transit_model(pizzetti, w.secondary.time, w.secondary.cadence, period, t0, ld)
         models.append((p, s))
     return models
 
@@ -358,20 +358,20 @@ def _impact(inc_deg, r1):
     return np.abs(np.cos(np.radians(inc_deg))) / r1
 
 
-def _model_depth(batman, ld, period, t0, theta, third_light) -> float:
+def _model_depth(pizzetti, ld, period, t0, theta, third_light) -> float:
     r_sum, k, sb = theta[:3]
     r1, _ = _radii(r_sum, k)
     light = sb * k**2
-    params, model = _single_point_model(batman, ld, period, t0)
+    params, model = _single_point_model(pizzetti, ld, period, t0)
     f1 = _eclipse_flux(params, model, t0, k, 1 / r1, theta[1 + N_SHARED])
     return float((1 - third_light) * (1 - f1[0]) / (1 + light))
 
 
-def _single_point_model(batman, ld, period, t0):
-    return transit_model(batman, np.array([t0]), 0.0, period, t0, ld)
+def _single_point_model(pizzetti, ld, period, t0):
+    return transit_model(pizzetti, np.array([t0]), 0.0, period, t0, ld)
 
 
-def _sector_fit(k_sector, w, x, err, draws, period, t0, duration, batman, ld, third_light):
+def _sector_fit(k_sector, w, x, err, draws, period, t0, duration, pizzetti, ld, third_light):
     base = N_SHARED + N_PER_SECTOR * k_sector
     i_dt0, i_inc = base, base + 1
     r1, _ = _radii(x[0], x[1])
@@ -379,10 +379,10 @@ def _sector_fit(k_sector, w, x, err, draws, period, t0, duration, batman, ld, th
     d_b = _impact(draws[:, i_inc], d_r1)
     d_t14 = transit_duration(period, 1 / d_r1, draws[:, 1], d_b)
     theta_k = np.concatenate([x[:N_SHARED], x[base : base + N_PER_SECTOR]])
-    depth = _model_depth(batman, ld, period, t0, theta_k, third_light)
+    depth = _model_depth(pizzetti, ld, period, t0, theta_k, third_light)
     depth_draws = [
         _model_depth(
-            batman,
+            pizzetti,
             ld,
             period,
             t0,
@@ -435,8 +435,8 @@ def fit_sector_eclipses(
     """
     if not 0 <= third_light < 1:
         raise ValueError(f"third_light must be in [0, 1), got {third_light}")
-    batman = import_batman()
-    models = _make_eb_models(windows, period, t0, limb_darkening, batman)
+    pizzetti = import_pizzetti()
+    models = _make_eb_models(windows, period, t0, limb_darkening, pizzetti)
     res = _best_fit(windows, models, period, t0, duration, third_light)
     if res is None:
         return (), None, None
@@ -450,7 +450,7 @@ def fit_sector_eclipses(
     draws[:, 1] = np.clip(draws[:, 1], *K_BOUNDS)
     fits = tuple(
         _sector_fit(
-            k, w, res.x, err, draws, period, t0, duration, batman, limb_darkening, third_light
+            k, w, res.x, err, draws, period, t0, duration, pizzetti, limb_darkening, third_light
         )
         for k, w in enumerate(windows)
     )

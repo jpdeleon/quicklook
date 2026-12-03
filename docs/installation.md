@@ -71,7 +71,7 @@ QuickLook depends on these core packages (installed automatically):
 | Package | Purpose |
 |---------|---------|
 | [lightkurve](https://docs.lightkurve.org/) | TESS/Kepler light curve search and download |
-| [transitleastsquares](https://github.com/hippke/tls) | Transit detection periodogram |
+| [transitleastsquares](https://github.com/hippke/tls) | Transit detection periodogram (TLS 2.3.x) |
 | [wotan](https://github.com/hippke/wotan) | Light curve detrending/flattening |
 | [astropy](https://www.astropy.org/) | Coordinates, units, FITS I/O |
 | [matplotlib](https://matplotlib.org/) | Plotting |
@@ -79,3 +79,5 @@ QuickLook depends on these core packages (installed automatically):
 | [h5py](https://www.h5py.org/) | HDF5 file I/O for TLS results |
 | [reproject](https://reproject.readthedocs.io/) | Archival image reprojection |
 | [loguru](https://loguru.readthedocs.io/) | Logging |
+
+The `precession` extra uses [Pizzetti](https://github.com/hippke/pizzetti) for planetary transit and stellar eclipse models.
