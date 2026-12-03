@@ -1,10 +1,12 @@
 """Offline checks of the joint-GP search and its Quicklook result contract."""
 
 import numpy as np
+import pytest
 import lightkurve as lk
 from astropy.time import Time
 
 from quicklook import h5io
+from quicklook.exceptions import InvalidInputError
 from quicklook.plot import _get_frac_depth
 from quicklook.tql import TessQuickLook
 
@@ -59,3 +61,9 @@ def test_iterative_joint_gp_masks_raw_input(mock_light_curve, monkeypatch):
 
     monkeypatch.setattr(ql, "_joint_gp_search", joint)
     assert ql.run_iterative_tls(min_sde=5, max_planets=2) == [ql.tls_results]
+
+
+@pytest.mark.parametrize("search", ["ttv_search", "precession_search"])
+def test_joint_gp_rejects_timing_and_precession_searches(search):
+    with pytest.raises(InvalidInputError, match="gp-joint"):
+        TessQuickLook("TOI-6109", flatten_method="gp-joint", **{search: True})
