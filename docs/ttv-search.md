@@ -123,6 +123,22 @@ that ratio for biweight. A fixed `--window-length 1` (d) — about 5–6× the
 duration — fixes it: fewer in-transit points fall inside each window, so the
 local robust mean isn't pulled toward the transit.
 
+## Shallow transits: QATS
+
+Per-transit fits need every transit to stand out on its own. When fewer than
+half of the covered transits can be fitted, the TTV search also runs a
+quasi-periodic automated transit search
+([QATS; Carter & Agol 2013](https://doi.org/10.1088/0004-637x/765/2/132),
+`quicklook/qats.py`). On a grid of an eighth of a transit duration, it finds
+the sequence of transit times that maximises the summed box S/N, with each
+spacing allowed within P ± `ttv_delta`, and picks the number of transits by
+S/N = S<sub>M</sub>/√M. Weak transits then add up while each may shift. On
+15 synthetic 0.4 ppt transits with a ±72 min TTV (per-transit S/N ≈ 3),
+per-transit fits time 3–4 and QATS finds all 15 with a median error of
+~20 min. QATS times carry no individual errors, so they are saved as
+`qats_times`, `qats_epochs` and `qats_oc` (with `qats_snr`, `qats_n_transits`
+and `qats_ran`) but do not enter the O−C test.
+
 ## Diagnostic figures for active stars
 
 On young, spotted stars the global detrending leaves residuals larger than the
