@@ -39,6 +39,7 @@ from quicklook.ttv import (
     ttv_mask,
     ttv_statistics,
 )
+from quicklook.qats import QATS_FIT_FRACTION, covered_epoch_count, qats
 from quicklook.ttv_local import LocalTTVResult, run_local_ttv
 
 MINUTES_PER_DAY = 1440.0
@@ -77,6 +78,7 @@ class TTVMixin:
     verbose: bool
 
     ttv_times: tuple[TransitTime, ...] = ()
+    ttv_qats: Optional[tuple] = None
     ttv_anomaly_snrs: np.ndarray = np.array([])
     ttv_anomalous_epochs: list = []
     ttv_spot_crossing: Optional[bool] = None
@@ -199,6 +201,7 @@ class TTVMixin:
         self.ttv_stats = ttv_statistics(self.ttv_times)
         self.ttv_source = source
         self._ttv_lc = (np.asarray(time), np.asarray(flux))
+        self.ttv_qats = self._run_qats_fallback(time, flux, period, t0, duration)
         self.ttv_anomaly_snrs, self.ttv_anomalous_epochs = anomalous_epochs(
             time, flux, self.ttv_times
         )
@@ -209,6 +212,30 @@ class TTVMixin:
         if self.verbose:
             self._log_ttv_results()
         return self.ttv_stats
+
+    def _run_qats_fallback(self, time, flux, period, t0, duration):
+        """QATS when per-transit fits time fewer than half of the covered transits.
+
+        Shallow transits that cannot be fitted one by one still add up in a
+        quasi-periodic search (Carter & Agol 2013). Spacings are allowed within
+        ``period +- ttv_delta``. The QATS times have no individual errors, so
+        they are reported (``qats_*``) but do not enter the O-C test.
+        """
+        n_covered = covered_epoch_count(time, period, t0, duration)
+        if n_covered < TTV_MIN_TRANSITS or len(self.ttv_times) >= QATS_FIT_FRACTION * n_covered:
+            return None
+        result = qats(time, flux, duration, period - self.ttv_delta, period + self.ttv_delta)
+        if result is None:
+            return None
+        epochs = np.round((result.times - t0) / period).astype(int)
+        oc = result.times - (t0 + epochs * period)
+        if self.verbose:
+            logger.info(
+                f"TTV search: {len(self.ttv_times)} of {n_covered} covered transits fitted; "
+                f"QATS found {result.n_transits} (S/N {result.snr:.1f}), "
+                f"O-C rms {np.std(oc) * MINUTES_PER_DAY:.1f} min"
+            )
+        return result, epochs, oc
 
     # --- vetting ---------------------------------------------------------------
 
@@ -483,6 +510,7 @@ class TTVMixin:
             "ttv_delta": float(self.ttv_delta),
             "ttv_snr_min": float(self.ttv_snr_min),
             "ttv_beta": float(self.ttv_beta),
+            **self._qats_values(),
             "ttv_anomaly_snrs": np.asarray(self.ttv_anomaly_snrs, dtype=float),
             "ttv_n_anomalous": len(self.ttv_anomalous_epochs),
             "ttv_oc": np.asarray(stats.oc if stats else [], dtype=float),
@@ -493,6 +521,20 @@ class TTVMixin:
             values[key] = np.array([getattr(tt, attr) for tt in self.ttv_times], dtype=float)
         for key, val in values.items():
             self.tls_results[key] = val
+
+    def _qats_values(self) -> dict:
+        q = getattr(self, "ttv_qats", None)
+        if q is None:
+            return {"qats_ran": False}
+        result, epochs, oc = q
+        return {
+            "qats_ran": True,
+            "qats_snr": float(result.snr),
+            "qats_n_transits": int(result.n_transits),
+            "qats_times": np.asarray(result.times, dtype=float),
+            "qats_epochs": np.asarray(epochs, dtype=int),
+            "qats_oc": np.asarray(oc, dtype=float),
+        }
 
     def _log_ttv_results(self):
         stats = self.ttv_stats

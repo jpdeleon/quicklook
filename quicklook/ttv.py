@@ -21,8 +21,8 @@ each transit is fitted on its own:
    duration, each within a tolerance of ``t0 + n*P``, give a starting ephemeris
    when TLS finds nothing (it needs the transits to line up exactly).
 
-Quasi-periodic search (QATS; Carter & Agol 2013) is a later option for
-transits too shallow to fit one by one.
+Transits too shallow to fit one by one are searched with QATS (Carter &
+Agol 2013) in ``quicklook.qats``.
 """
 
 from __future__ import annotations
