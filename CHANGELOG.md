@@ -1,5 +1,41 @@
 # Changelog
 
+## [1.16.0](https://github.com/jpdeleon/quicklook/compare/v1.15.0...v1.16.0) (2026-12-06)
+
+
+### Features
+
+* add --gp-segment-gap and --edge-cutoff to the gp-joint search ([6a2bb18](https://github.com/jpdeleon/quicklook/commit/6a2bb1852d684283171269f67f5a89cf5565c7ac))
+* add a river diagram for timed ephemerides ([a545507](https://github.com/jpdeleon/quicklook/commit/a545507f65d26d4274fb9be90c641c553c2d3dcb))
+* compare a batch's TTV rate with the Kepler catalogue ([b66bd15](https://github.com/jpdeleon/quicklook/commit/b66bd15c312c098778188566a1e04ac1bc6ff4d0))
+* compare batch TTV rate with the Kepler catalogue ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 6) ([af4eedb](https://github.com/jpdeleon/quicklook/commit/af4eedb9305b6f2f5b6b6b66623921d242e77504))
+* mask every re-search signal at its fitted times and count unfitted transits ([99414bd](https://github.com/jpdeleon/quicklook/commit/99414bd2a9a4bc3437e969cd1e449313aa37728b))
+* mask re-search signals at fitted times and count unfitted transits ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 5) ([cdf4a43](https://github.com/jpdeleon/quicklook/commit/cdf4a43d63864cbf71d3e00315b0c769be455ee1))
+* QATS fallback for shallow TTV transits ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 5) ([b223fcc](https://github.com/jpdeleon/quicklook/commit/b223fccb837bde0e77164425e3793803cc201ec2))
+* QATS fallback for TTV transits too shallow to fit one by one ([fe0786e](https://github.com/jpdeleon/quicklook/commit/fe0786eae280f064eefbf73303272c05f19504c1))
+* river diagram for timed ephemerides ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 5) ([8efd1d4](https://github.com/jpdeleon/quicklook/commit/8efd1d43f5b02cf855122182f40772ea267cbf66))
+* score duo aliases against partial coverage ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 2) ([15a587c](https://github.com/jpdeleon/quicklook/commit/15a587cfaae2ad9721df6db21261ef26cab5643d))
+* score duo aliases against partially covered predicted transits ([26d13d6](https://github.com/jpdeleon/quicklook/commit/26d13d6c7e74bb6e42a4af9acc75509b98f67fbe))
+* search detached binary residuals in Kepler, K2, and TESS photometry ([e5b04b9](https://github.com/jpdeleon/quicklook/commit/e5b04b927997ac908ede97a4708b18ca3bf74c6d))
+* upgrade TLS search to 2.3 and fit precession with Pizzetti ([2008a14](https://github.com/jpdeleon/quicklook/commit/2008a14981e90adf57a7f286e7846826abc63ba7))
+* veto TTVs driven by spot or facula crossings ([d4801fd](https://github.com/jpdeleon/quicklook/commit/d4801fd572e2ad3f95bdfb06c1636e2c8d1261bd))
+* veto TTVs driven by spot or facula crossings ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 6) ([85c84e6](https://github.com/jpdeleon/quicklook/commit/85c84e61b223d8af0b601ea5e359471c446d1300))
+
+
+### Bug Fixes
+
+* bound QATS backtracking and report only observed transit windows ([80ca2b6](https://github.com/jpdeleon/quicklook/commit/80ca2b63880f010087db53420fdef24f19f81d2b))
+* broad stellar-density prior instead of silent solar density ([#42](https://github.com/jpdeleon/quicklook/issues/42) step 2) ([b0aecd6](https://github.com/jpdeleon/quicklook/commit/b0aecd63d69e315c1a7a1a6971921bb845549262))
+* drop transit windows with a baseline excursion no transit could cause ([2ce8adf](https://github.com/jpdeleon/quicklook/commit/2ce8adf1a97ebb1b2e9ca5cc1f5b13f1e072d7e5))
+* floor the per-window noise scale in gp-joint timing errors ([a3e31c4](https://github.com/jpdeleon/quicklook/commit/a3e31c4956d9af48717759056724c54d86c52364))
+* keep detached binary fits on eclipsing geometries ([b027d7b](https://github.com/jpdeleon/quicklook/commit/b027d7b7cf3110d353a76758dcae3e0f2796f95f))
+* keep unusable sectors from cancelling or faking a precession trend ([c2af4d2](https://github.com/jpdeleon/quicklook/commit/c2af4d244d6322a5aab77fa7ac4b0af77c498bd6))
+* keep unusable sectors from cancelling or faking a precession trend ([c1f2951](https://github.com/jpdeleon/quicklook/commit/c1f29515896d27c7ac173d3c43ccd4856a0b4f27))
+* refit the gp-joint shared shape without epochs rejected after the fit ([f4f519f](https://github.com/jpdeleon/quicklook/commit/f4f519f85ccdae72db31ba8b1ae2d5be5a18dbe7))
+* refuse gp-joint options it ignores or would bias ([daf58d4](https://github.com/jpdeleon/quicklook/commit/daf58d4098eb6eda1ffc91ad4984400acde56096))
+* report gp-joint timing failures instead of dropping them silently ([b5a93e2](https://github.com/jpdeleon/quicklook/commit/b5a93e261598264e18c8d1467e75d8b83fde2fca))
+* use a broad log-normal density prior instead of silent solar density ([5cae36a](https://github.com/jpdeleon/quicklook/commit/5cae36a304d150b374f06ea23b0b26f6cc773091))
+
 ## [1.15.0](https://github.com/jpdeleon/quicklook/compare/v1.14.0...v1.15.0) (2026-12-02)
 
 
