@@ -302,3 +302,12 @@ def test_ttv_fields_survive_hdf5_round_trip(tmp_path):
     back = h5io.load(path)
     assert bool(back["ttv_detected"]) is True
     assert np.allclose(back["ttv_tcs"], ql.tls_results["ttv_tcs"])
+
+
+def test_river_figure_saved_when_an_ephemeris_was_timed(tmp_path):
+    ql = _ql(SINUSOID)
+    ql.ttv_local = None
+    ql.run_ttv_search()
+    paths = ql._save_ttv_figures(tmp_path / "x_s01")
+    assert [p.name for p in paths] == ["x_s01_river.png"]
+    assert paths[0].stat().st_size > 0

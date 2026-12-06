@@ -19,6 +19,7 @@ import matplotlib.pyplot as pl
 import numpy as np
 from loguru import logger
 
+from quicklook.plot_river import plot_river_figure
 from quicklook.plot_ttv import plot_aligned_transits, plot_oc
 from quicklook.plot_ttv_local import plot_transit_gallery, plot_ttv_diagnostics
 from quicklook.ttv import (
@@ -41,6 +42,7 @@ from quicklook.ttv_local import LocalTTVResult, run_local_ttv
 MINUTES_PER_DAY = 1440.0
 TTV_FIGURE_SUFFIX = "_ttv.png"
 TTV_GALLERY_SUFFIX = "_ttv_transits.png"
+RIVER_SUFFIX = "_river.png"
 MIN_EPHEM_PERIOD = 0.3  # days; TFOP fills missing values with 0.1
 TTV_PERIOD_MATCH_TOL = 0.01  # timed period vs catalogue period (relative)
 ROTATION_ALIAS_TOL = 0.03  # same tolerance as tql's rotation_alias_risk
@@ -387,13 +389,37 @@ class TTVMixin:
         for key, val in vals.items():
             self.tls_results[key] = val
 
+    def _save_river_figure(self, fp) -> list:
+        """Write ``<fp>_river.png`` whenever a TTV ephemeris was timed."""
+        if self._ttv_input_ephem is None or self._ttv_lc is None:
+            return []
+        period, t0, duration = self._ttv_input_ephem
+        events = getattr(self, "single_event_result", None)
+        event_t0s = [e.t0 for e in events.events] if events is not None else []
+        fig = plot_river_figure(
+            *self._ttv_lc,
+            period,
+            t0,
+            duration,
+            self.ttv_times,
+            event_t0s,
+            self.ttv_stats,
+            getattr(self, "target_name", ""),
+        )
+        path = Path(str(fp) + RIVER_SUFFIX)
+        fig.savefig(path, dpi=120, bbox_inches="tight")
+        pl.close(fig)
+        logger.info(f"Saved: {path}")
+        return [path]
+
     def _save_ttv_figures(self, fp) -> list:
-        """Write ``<fp>_ttv.png`` and ``<fp>_ttv_transits.png`` when diagnostics ran."""
+        """Write the river diagram, plus ``<fp>_ttv.png`` and ``<fp>_ttv_transits.png``
+        when the local diagnostics ran."""
+        out = self._save_river_figure(fp)
         r = self.ttv_local
         if r is None:
-            return []
+            return out
         title = getattr(self, "target_name", "")
-        out = []
         for suffix, make in (
             (TTV_FIGURE_SUFFIX, lambda: plot_ttv_diagnostics(r, title)),
             (TTV_GALLERY_SUFFIX, lambda: plot_transit_gallery(r, *self._ttv_raw, title)),

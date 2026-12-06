@@ -123,6 +123,22 @@ that ratio for biweight. A fixed `--window-length 1` (d) — about 5–6× the
 duration — fixes it: fewer in-transit points fall inside each window, so the
 local robust mean isn't pulled toward the transit.
 
+## River diagram
+
+Whenever an ephemeris is timed, `<name>_river.png` is written next to the
+summary figure. Each row is one orbit and each column a phase bin within
+±3 transit durations of the linear prediction, coloured by flux. A strictly
+periodic transit is a vertical stripe; TTVs make it wiggle or drift, and a
+slightly wrong period makes it slant. Orbits without data are blank rows.
+Fitted mid-times are circled and single-event detections marked with a cross.
+The O−C panel on the right shares the epoch axis; it is measured against the
+weighted linear fit through the fitted times, while the river is centred on
+the input ephemeris. TTVs smear the phase-folded transit, which is how they
+bias box searches ([Leleu et al. 2021](https://doi.org/10.1051/0004-6361/202141471)).
+Regenerate the example below with `uv run scripts/plot_river_example.py`.
+
+![River diagram of a synthetic ±72 min TTV](img/ttv-river.png)
+
 ## Diagnostic figures for active stars
 
 On young, spotted stars the global detrending leaves residuals larger than the
