@@ -431,6 +431,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         cancel_check=None,
         neighbor_check: bool = True,
         single_event_search: bool = False,
+        monotools: bool = False,
         ttv_search: bool = False,
         ttv_window: float | None = None,
         precession_search: bool = False,
@@ -483,6 +484,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.min_sde_iterative = min_sde_iterative
         self.max_planets = max_planets
         self.single_event_search = single_event_search
+        self.monotools = monotools
         self.ttv_search = ttv_search
         self.ttv_window = ttv_window
         self.precession_search = precession_search

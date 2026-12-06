@@ -462,6 +462,12 @@ def run(
         help="Also search for individual transits (mono-transits) that TLS cannot find; "
         "classifies the target as none/mono/periodic",
     ),
+    monotools: bool = typer.Option(
+        False,
+        "--monotools",
+        help="With --single-event-search, sample the period posterior of a mono or duo "
+        "target with MonoTools (optional package, slow)",
+    ),
     ttv_search: bool = typer.Option(
         False,
         "--ttv-search",
@@ -715,6 +721,7 @@ def run(
         max_planets=max_planets,
         extend_period_ceiling=extend_period_ceiling,
         single_event_search=single_event_search,
+        monotools=monotools,
         ttv_search=ttv_search,
         ttv_window=ttv_window,
         precession_search=precession_search,

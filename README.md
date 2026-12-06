@@ -150,6 +150,9 @@ ql run --name TOI-2180 --sector 48 --single-event-search --save
 # Stitch sectors to pair two transits into a duotransit; panels 7 and 8 then show
 # both events overlaid and the allowed periods dT/n with their probabilities.
 ql run --name TOI-2180 --sectors 19,48 --exptime 120 --single-event-search --save
+# Optional: sample the duo's period posterior with MonoTools (install it separately;
+# see docs/single-transit.md).
+ql run --name TOI-2180 --sectors 19,48 --exptime 120 --single-event-search --monotools --save
 
 # Fit each transit separately and test for transit-timing variations (needs >=3
 # transits); panels 7 and 8 become the aligned transits and the O-C diagram.
