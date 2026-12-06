@@ -277,6 +277,20 @@ rejects them. HAT-P-70 (χ²/dof 7.6 after β, 8 transits) is still flagged
 although no TTVs are published for it. Treat a single-sector FFI detection as
 a candidate for follow-up, not a result.
 
+**Rate against Kepler.** `ql ttv-rate <dir>` compares a batch's detection
+rate (targets with ≥ 3 timed transits) with the Kepler TTV catalogue
+([Mazeh et al. 2013](https://doi.org/10.1088/0067-0049/208/2/16): 130 of 1960
+KOIs with highly significant TTVs, 143 including small short-period
+modulations, 7.3%). One TESS sector is far less sensitive than twelve Kepler
+quarters, so a rate well above Kepler's points to false alarms. It also
+reports the Spearman rank correlation between orbital period and TTV
+amplitude among detections, which should not be negative (Mazeh et al. find
+the TTV period correlated with orbital period and amplitude). On the young-host
+batch, the pre-vetting outputs (`biweight_hardest`, 39 timed targets) give
+7/39 = 18% (95% CI 7.5–34%), p = 0.02 for a rate this high at Kepler's, while
+the vetted run (`notch_hard`, 42 timed) gives 1/42 = 2.4% (0.1–13%),
+consistent with Kepler.
+
 ## Caveats
 
 - The p-value is only as good as the timing errors. β corrects for
