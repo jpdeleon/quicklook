@@ -45,22 +45,32 @@ def _grid_signal(time, flux, duration):
     ok = np.isfinite(t) & np.isfinite(f)
     t, f = t[ok], f[ok]
     step = duration / GRID_PER_DURATION
+    if t.size < 2 or np.ptp(t) < duration:
+        return None
+    order = np.argsort(t)
+    t, f = t[order], f[order]
+    baseline = np.median(f)
+    if not np.isfinite(baseline) or baseline <= 0:
+        return None
+    f = f / baseline
     edges = np.arange(t.min(), t.max() + step, step)
     idx = np.clip(np.digitize(t, edges) - 1, 0, edges.size - 2)
     n_bins = edges.size - 1
     counts = np.bincount(idx, minlength=n_bins).astype(float)
-    sums = np.bincount(idx, weights=1.0 - f / np.median(f), minlength=n_bins)
+    sums = np.bincount(idx, weights=1.0 - f, minlength=n_bins)
     # Box of one duration: GRID_PER_DURATION grid steps.
     kernel = np.ones(GRID_PER_DURATION)
     box_sum = np.convolve(sums, kernel, mode="same")
     box_n = np.convolve(counts, kernel, mode="same")
     d = np.diff(f)
     sigma = 1.4826 * np.median(np.abs(d - np.median(d))) / np.sqrt(2)
+    if not np.isfinite(sigma) or sigma <= 0:
+        return None
     with np.errstate(invalid="ignore", divide="ignore"):
         depth = np.where(box_n > 0, box_sum / box_n, 0.0)
         snr = np.where(box_n > 0, depth * np.sqrt(box_n) / sigma, 0.0)
     centres = (edges[:-1] + edges[1:]) / 2
-    return centres, snr, step
+    return centres, snr, step, box_n > 0
 
 
 def _window_argmax(prev, s_min, s_max):
@@ -104,25 +114,48 @@ def qats(time, flux, duration, spacing_min, spacing_max) -> QATSResult | None:
     """Best quasi-periodic sequence of transits with spacings in [spacing_min, spacing_max]."""
     if not (duration > 0 and 0 < spacing_min <= spacing_max):
         raise ValueError("Need duration > 0 and 0 < spacing_min <= spacing_max.")
-    centres, d, step = _grid_signal(time, flux, duration)
-    s_min = max(int(np.floor(spacing_min / step)), 1)
-    s_max = max(int(np.ceil(spacing_max / step)), s_min)
+    grid = _grid_signal(time, flux, duration)
+    if grid is None:
+        return None
+    centres, d, step, covered = grid
+    s_min = max(int(np.ceil(spacing_min / step - 1e-10)), 1)
+    s_max = min(int(np.floor(spacing_max / step + 1e-10)), d.size)
+    if s_min > s_max:
+        return None
     n = d.size
     m_min = max(int(np.floor(n / s_max)), 1)
     m_max = max(int(np.ceil(n / s_min)) + 1, m_min)
-    best = None
-    for m in range(m_min, m_max + 1):
-        total, path = _best_sequence(d, m, s_min, s_max)
-        if not path:
-            continue
-        snr = total / np.sqrt(m)
-        if best is None or snr > best[0]:
-            best = (snr, path)
-    if best is None:
+    # A multi-year baseline can imply millions of bins. Bound the optional
+    # fallback's working memory before allocating the backtracking table or
+    # NumPy's contiguous argmax window.
+    if n * (4 * m_max + 8 * (s_max - s_min + 1)) > 128 * 1024**2:
         return None
-    snr, path = best
-    times = centres[np.asarray(path)]
-    return QATSResult(times, float(snr), len(path), (float(spacing_min), float(spacing_max)))
+    back = np.empty((m_max, n), dtype=np.int32)
+    gamma = np.full(n, -np.inf)
+    gamma[:s_max] = d[:s_max]
+    best_score = -np.inf
+    best_end = best_m = 0
+    for m in range(1, m_max + 1):
+        if m > 1:
+            back[m - 1], previous = _window_argmax(gamma, s_min, s_max)
+            gamma = previous + d
+        if m >= m_min:
+            end = n - s_max + int(np.argmax(gamma[-s_max:]))
+            score = gamma[end] / np.sqrt(m)
+            if score > best_score:
+                best_score, best_end, best_m = score, end, m
+    if not best_m:
+        return None
+    path = [best_end]
+    for k in range(best_m - 1, 0, -1):
+        path.append(back[k, path[-1]])
+    indices = np.asarray(path[::-1])
+    times = centres[indices[covered[indices]]]
+    if not times.size:
+        return None
+    return QATSResult(
+        times, float(best_score), times.size, (float(spacing_min), float(spacing_max))
+    )
 
 
 def qats_around_period(time, flux, duration, period, fraction=SPACING_FRACTION):

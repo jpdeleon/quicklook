@@ -99,3 +99,13 @@ def test_pipeline_skips_qats_when_transits_fit():
     ql = _ql(*_lc(3e-3, noise=5e-4))
     ql.run_ttv_search()
     assert ql.tls_results["qats_ran"] is False
+
+
+def test_qats_scale_and_missing_sector():
+    t, f = _lc(8e-4)
+    observed = (t < 12) | (t > 25)
+    unit = qats(t[observed], f[observed], DUR, P - DELTA, P + DELTA)
+    counts = qats(t[observed], 1000 * f[observed], DUR, P - DELTA, P + DELTA)
+    assert counts.snr == pytest.approx(unit.snr)
+    assert np.all((unit.times < 12 + DUR) | (unit.times > 25 - DUR))
+    assert np.array_equal(counts.times, unit.times)
