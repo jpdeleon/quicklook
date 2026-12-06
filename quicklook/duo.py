@@ -145,7 +145,15 @@ def template_dchi2(time, flux, sigma, t0, period, depth, duration, observed=(0,)
     return float(np.clip(dchi2, -TEMPLATE_DCHI2_CAP, TEMPLATE_DCHI2_CAP))
 
 
-def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, rho_sigma_dex: float = 0.0, *, flux=None) -> tuple:
+def duo_aliases(
+    time,
+    a: SingleEvent,
+    b: SingleEvent,
+    rho_star: float = 1.0,
+    rho_sigma_dex: float = 0.0,
+    *,
+    flux=None,
+) -> tuple:
     """Allowed periods ``dT/n`` for a pair of events, with normalised weights.
 
     With ``flux``, each weight also carries the template term (see module
@@ -188,7 +196,9 @@ def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, rho
     return tuple(DuoAlias(p, n, float(wi), d) for (p, n, _, d), wi in zip(kept, w))
 
 
-def find_duo(time, events, rho_star: float = 1.0, rho_sigma_dex: float = 0.0, *, flux=None) -> DuoPair | None:
+def find_duo(
+    time, events, rho_star: float = 1.0, rho_sigma_dex: float = 0.0, *, flux=None
+) -> DuoPair | None:
     """The strongest pair of consistent events with at least one allowed alias."""
     pairs = sorted(combinations(events, 2), key=lambda ab: -(ab[0].snr + ab[1].snr))
     for a, b in pairs:

@@ -162,7 +162,11 @@ class SingleEventMixin:
         self.single_event_result = res
         self.unexplained_events = unexplained
         self.primary_event = unexplained[0] if unexplained else None
-        self.duo = None if periodic else find_duo(time, unexplained, rho_star, density.sigma_dex, flux=flux)
+        self.duo = (
+            None
+            if periodic
+            else find_duo(time, unexplained, rho_star, density.sigma_dex, flux=flux)
+        )
         self.event_class = classify_events(
             len(res.events), periodic, len(unexplained), has_duo=self.duo is not None
         )
