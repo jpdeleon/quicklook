@@ -26,6 +26,7 @@ from quicklook.ttv import (
     CycleSolution,
     TransitTime,
     TTVStats,
+    anomalous_epochs,
     chain_events,
     cycle_count_solutions,
     default_delta,
@@ -73,6 +74,9 @@ class TTVMixin:
     verbose: bool
 
     ttv_times: tuple[TransitTime, ...] = ()
+    ttv_anomaly_snrs: np.ndarray = np.array([])
+    ttv_anomalous_epochs: list = []
+    ttv_spot_crossing: Optional[bool] = None
     ttv_stats: Optional[TTVStats] = None
     ttv_source: str = ""
     ttv_delta: float = np.nan
@@ -191,6 +195,9 @@ class TTVMixin:
         self.ttv_stats = ttv_statistics(self.ttv_times)
         self.ttv_source = source
         self._ttv_lc = (np.asarray(time), np.asarray(flux))
+        self.ttv_anomaly_snrs, self.ttv_anomalous_epochs = anomalous_epochs(
+            time, flux, self.ttv_times
+        )
         self.ttv_cycle_solutions = (
             cycle_count_solutions(self.ttv_times) if self.ttv_stats.n >= 2 else []
         )
@@ -263,11 +270,13 @@ class TTVMixin:
                     abs(period - n * prot) <= ROTATION_ALIAS_TOL * n * prot
                     for n in ROTATION_ALIAS_HARMONICS
                 )
+        self.ttv_spot_crossing = self._spot_crossing_drives_ttv() if raw else None
         vetted = (
             raw
             and self.ttv_period_match is not False
             and not self.ttv_rotation_alias
             and not low_snr
+            and not self.ttv_spot_crossing
         )
         for key, val in (
             ("ttv_detected_raw", raw),
@@ -276,6 +285,7 @@ class TTVMixin:
             ("ttv_rotation_alias", self.ttv_rotation_alias),
             ("ttv_low_snr", low_snr),
             ("ttv_snr_median", snr_median),
+            ("ttv_spot_crossing", self.ttv_spot_crossing),
         ):
             self.tls_results[key] = val
         if raw and not vetted:
@@ -284,12 +294,32 @@ class TTVMixin:
                 reasons.append("timed period matches no catalogue period")
             if self.ttv_rotation_alias:
                 reasons.append("timed period aliases the rotation period")
+            if self.ttv_spot_crossing:
+                reasons.append(
+                    "the signal rests on transits with in-transit anomalies "
+                    f"(epochs {self.ttv_anomalous_epochs})"
+                )
             if low_snr:
                 reasons.append(
                     f"median per-transit S/N {snr_median:.1f} is below {TTV_DETECTION_SNR_MIN:g}"
                 )
             logger.info(f"TTV vetting: detection rejected ({'; '.join(reasons)}).")
         return vetted
+
+    def _spot_crossing_drives_ttv(self) -> bool | None:
+        """True if dropping transits with in-transit anomalies removes the TTV.
+
+        Spot or facula crossings distort individual transits and drag their
+        fitted mid-times (Baluev et al. 2022). None when no transit is
+        anomalous, or too few would remain to test.
+        """
+        flagged = set(getattr(self, "ttv_anomalous_epochs", []) or [])
+        if not flagged:
+            return None
+        rest = [tt for tt in self.ttv_times if tt.epoch not in flagged]
+        if len({tt.epoch for tt in rest}) < TTV_MIN_TRANSITS:
+            return None
+        return not ttv_statistics(rest).detected
 
     @property
     def ttv_detected(self) -> bool:
@@ -425,6 +455,8 @@ class TTVMixin:
             "ttv_delta": float(self.ttv_delta),
             "ttv_snr_min": float(self.ttv_snr_min),
             "ttv_beta": float(self.ttv_beta),
+            "ttv_anomaly_snrs": np.asarray(self.ttv_anomaly_snrs, dtype=float),
+            "ttv_n_anomalous": len(self.ttv_anomalous_epochs),
             "ttv_oc": np.asarray(stats.oc if stats else [], dtype=float),
             "ttv_n_cycle_solutions": len(self.ttv_cycle_solutions),
             "ttv_alt_periods": np.array([s.period for s in alternatives], dtype=float),
