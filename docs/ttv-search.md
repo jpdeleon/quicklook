@@ -78,8 +78,16 @@ connects it to the pipeline:
    panel and O−C title say "rejected (vetting)" when a raw detection fails these
    checks.
 5. **Masking at fitted times.** The iterative re-search (`--iterative`)
-   removes the primary's transits at their fitted times. Epochs without a fit
-   keep the linear-ephemeris mask.
+   removes the primary's transits at their fitted times. An epoch whose fit
+   failed but that has data on both sides of its prediction is masked over its
+   whole ±`ttv_delta` window, since a displaced transit could be anywhere in
+   it; the count is saved as `ttv_n_unfitted`. Every later candidate is
+   treated the same way: its transits are fitted on the remaining light curve
+   and masked where they are, so its displaced transits do not come back as a
+   new signal at the same period. The search repeats until no candidate
+   passes the SDE cut
+   ([Li et al. 2019](https://doi.org/10.1088/1538-3873/aaf44d)). Epochs with
+   too little data for either keep the linear-ephemeris mask.
 6. **Cycle-count ambiguity.** Between fitted transits more than 30 d apart
    (e.g. sectors a year apart), the orbit count can be off by one. Every
    ±1-cycle shift per gap (up to 4 gaps) whose linear fit is within Δχ² = 9 of
@@ -215,6 +223,8 @@ These fields are added to `*_tls.h5`:
 | `ttv_delta` | Half-width of the mid-time search window (days) |
 | `ttv_epochs`, `ttv_tcs`, `ttv_tc_errs`, `ttv_durations`, `ttv_depths`, `ttv_snrs`, `ttv_oc` | Per-transit fits |
 | `ttv_n_cycle_solutions`, `ttv_alt_periods` | Number of cycle-count solutions and the periods of the alternatives |
+| `ttv_n_unfitted`, `ttv_unfitted_epochs` | Covered epochs whose fit failed, masked over their whole timing window (set with `--iterative`) |
+| `n_fitted_transits`, `n_unfitted_transits` | Per iterative candidate: transits masked at fitted times, and unfitted epochs masked over their window |
 
 The GUI's TLS summary page shows `TTV [min]` (red when detected) and `p_TTV`
 columns, which can be sorted and filtered.
