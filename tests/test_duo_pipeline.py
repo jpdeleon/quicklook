@@ -202,3 +202,31 @@ def test_single_sector_periodic_flat_panel_is_not_broken():
     flat = axes.flatten()
     assert ql._plot_flat_panel(flat[3]) == [flat[3]]
     pl.close(fig)
+
+
+def test_density_source_recorded_and_prior_used_without_exofop():
+    ql = _ql(_two_sector_lc())
+    ql.run_single_event_search()
+    r = ql.tls_results
+    assert r["stellar_density_source"] == "prior"
+    assert r["stellar_density_sigma_dex"] > 0
+    assert r["stellar_density"] == pytest.approx(1.0)
+
+
+def test_density_source_recorded_from_catalogue():
+    ql = _ql(_two_sector_lc())
+    ql.exofop_data = {"stellar_parameters": [{"srad": "1.0", "mass": "1.0", "sdate": "2020-01-01"}]}
+    ql.run_single_event_search()
+    r = ql.tls_results
+    assert r["stellar_density_source"] == "exofop_mass_radius"
+    assert r["stellar_density_sigma_dex"] == 0.0
+
+
+def test_prior_widens_duration_grid():
+    from quicklook.stellar_density import PRIOR_DENSITY, StellarDensity
+
+    time = _two_sector_lc().time.value
+    point = TessQuickLook._duration_grid(time, StellarDensity(1.0, "exofop_mass_radius"))
+    broad = TessQuickLook._duration_grid(time, PRIOR_DENSITY)
+    assert broad[0] <= point[0]
+    assert broad[-1] >= point[-1]
