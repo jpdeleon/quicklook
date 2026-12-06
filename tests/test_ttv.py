@@ -375,3 +375,19 @@ def test_scaled_snr_cut_keeps_false_fits_rare_in_a_wide_window(monkeypatch):
     fixed = _false_fit_rate(10)
     assert scaled < 0.04
     assert scaled < fixed / 3
+
+
+def test_fitted_signal_mask_covers_unfitted_windows_only_where_there_is_data():
+    from quicklook.ttv import TransitTime, fitted_signal_mask, unfitted_epochs
+
+    period, t0, dur, delta = 3.0, 1.0, 0.12, 0.12
+    t = np.arange(0.0, 15.0, 10 / 1440)
+    t = t[(t < 6.5) | (t > 8.5)]  # no data around epoch 2 (t = 7)
+    times = [TransitTime(n, t0 + n * period + 0.05, 1e-3, dur, 3e-3, 10.0) for n in (0, 1, 3)]
+    assert unfitted_epochs(t, period, t0, dur, times, delta) == [4]
+    mask, missing = fitted_signal_mask(t, period, t0, dur, times, delta)
+    assert missing == [4]
+    window = np.abs(t - (t0 + 4 * period)) < delta + 1.2 * dur / 2
+    assert mask[window].all()
+    assert mask[np.abs(t - (t0 + period + 0.05)) < 0.5 * dur].all()
+    assert not mask[np.abs(t - 2.5) < 0.1].any()

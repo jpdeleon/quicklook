@@ -19,6 +19,7 @@ import matplotlib.pyplot as pl
 import numpy as np
 from loguru import logger
 
+from quicklook.plot_river import plot_river_figure
 from quicklook.plot_ttv import plot_aligned_transits, plot_oc
 from quicklook.plot_ttv_local import plot_transit_gallery, plot_ttv_diagnostics
 from quicklook.ttv import (
@@ -30,6 +31,7 @@ from quicklook.ttv import (
     cycle_count_solutions,
     default_delta,
     fit_transit_times,
+    fitted_signal_mask,
     inflate_errors,
     red_noise_beta,
     snr_threshold,
@@ -41,6 +43,7 @@ from quicklook.ttv_local import LocalTTVResult, run_local_ttv
 MINUTES_PER_DAY = 1440.0
 TTV_FIGURE_SUFFIX = "_ttv.png"
 TTV_GALLERY_SUFFIX = "_ttv_transits.png"
+RIVER_SUFFIX = "_river.png"
 MIN_EPHEM_PERIOD = 0.3  # days; TFOP fills missing values with 0.1
 TTV_PERIOD_MATCH_TOL = 0.01  # timed period vs catalogue period (relative)
 ROTATION_ALIAS_TOL = 0.03  # same tolerance as tql's rotation_alias_risk
@@ -73,6 +76,7 @@ class TTVMixin:
     verbose: bool
 
     ttv_times: tuple[TransitTime, ...] = ()
+    ttv_unfitted_epochs: list = []
     ttv_stats: Optional[TTVStats] = None
     ttv_source: str = ""
     ttv_delta: float = np.nan
@@ -387,13 +391,37 @@ class TTVMixin:
         for key, val in vals.items():
             self.tls_results[key] = val
 
+    def _save_river_figure(self, fp) -> list:
+        """Write ``<fp>_river.png`` whenever a TTV ephemeris was timed."""
+        if self._ttv_input_ephem is None or self._ttv_lc is None:
+            return []
+        period, t0, duration = self._ttv_input_ephem
+        events = getattr(self, "single_event_result", None)
+        event_t0s = [e.t0 for e in events.events] if events is not None else []
+        fig = plot_river_figure(
+            *self._ttv_lc,
+            period,
+            t0,
+            duration,
+            self.ttv_times,
+            event_t0s,
+            self.ttv_stats,
+            getattr(self, "target_name", ""),
+        )
+        path = Path(str(fp) + RIVER_SUFFIX)
+        fig.savefig(path, dpi=120, bbox_inches="tight")
+        pl.close(fig)
+        logger.info(f"Saved: {path}")
+        return [path]
+
     def _save_ttv_figures(self, fp) -> list:
-        """Write ``<fp>_ttv.png`` and ``<fp>_ttv_transits.png`` when diagnostics ran."""
+        """Write the river diagram, plus ``<fp>_ttv.png`` and ``<fp>_ttv_transits.png``
+        when the local diagnostics ran."""
+        out = self._save_river_figure(fp)
         r = self.ttv_local
         if r is None:
-            return []
+            return out
         title = getattr(self, "target_name", "")
-        out = []
         for suffix, make in (
             (TTV_FIGURE_SUFFIX, lambda: plot_ttv_diagnostics(r, title)),
             (TTV_GALLERY_SUFFIX, lambda: plot_transit_gallery(r, *self._ttv_raw, title)),
@@ -455,18 +483,66 @@ class TTVMixin:
     def primary_transit_mask(self, lc, margin: float = 1.2) -> np.ndarray:
         """Mask the primary signal at its fitted times where available.
 
-        Epochs without a fitted time keep the linear-ephemeris mask, so a
-        transit too weak to fit on its own is still removed.
+        Epochs whose fit failed but that have data in their timing window are
+        masked over the whole ``+- ttv_delta`` window, so a displaced transit
+        the fit missed does not stay in the light curve for the re-search.
+        Their count is stored as ``ttv_n_unfitted``. Epochs without enough
+        data for that keep the linear-ephemeris mask.
         """
         linear = self._transit_mask_for_lc(lc, self.tls_results, margin=margin)
         if not self.ttv_times or self.ttv_source != "tls":
             return linear
         time = np.asarray(lc.time.value, dtype=float)
-        res = self.tls_results
-        epochs = np.round((time - res["T0"]) / res["period"]).astype(int)
-        fitted = {tt.epoch for tt in self.ttv_times}
-        unfitted = ~np.isin(epochs, list(fitted))
-        return ttv_mask(time, self.ttv_times, margin=margin) | (linear & unfitted)
+        period, t0, duration = self._ttv_input_ephem
+        mask, missing = fitted_signal_mask(
+            time, period, t0, duration, self.ttv_times, self.ttv_delta, margin
+        )
+        self.ttv_unfitted_epochs = missing
+        self.tls_results["ttv_n_unfitted"] = len(missing)
+        self.tls_results["ttv_unfitted_epochs"] = np.asarray(missing, dtype=int)
+        epochs = np.round((time - t0) / period).astype(int)
+        fitted = [tt.epoch for tt in self.ttv_times]
+        unfitted = ~np.isin(epochs, fitted)
+        return mask | (linear & unfitted)
+
+    def candidate_transit_mask(self, lc, results, margin: float = 1.2) -> np.ndarray:
+        """Mask an iterative-search candidate, at fitted times when ``--ttv-search`` is on.
+
+        Each new signal gets the same treatment as the primary: its transits
+        are fitted one by one on ``lc`` and masked where they are, with the
+        full timing window kept for epochs that could not be fitted (Li et
+        al. 2019). The counts go into ``results`` as ``n_fitted_transits``
+        and ``n_unfitted_transits``. Without ``--ttv-search``, or under the
+        joint-GP flattening, the linear-ephemeris mask is used.
+        """
+        linear = self._transit_mask_for_lc(lc, results, margin=margin)
+        if not getattr(self, "ttv_search", False):
+            return linear
+        if getattr(self, "flatten_method", None) == "gp-joint":
+            return linear
+        period = float(getattr(results, "period", np.nan))
+        t0 = float(getattr(results, "T0", np.nan))
+        duration = float(getattr(results, "duration", np.nan))
+        if not all(np.isfinite(v) for v in (period, t0, duration)):
+            return linear
+        time = np.asarray(lc.time.value, dtype=float)
+        flux = np.asarray(lc.flux.value, dtype=float)
+        delta = default_delta(period, duration, getattr(self, "ttv_window", None))
+        times = fit_transit_times(time, flux, period, t0, duration, delta)
+        mask, missing = fitted_signal_mask(time, period, t0, duration, times, delta, margin)
+        for key, val in (("n_fitted_transits", len(times)), ("n_unfitted_transits", len(missing))):
+            try:
+                results[key] = val
+            except Exception:  # some TLS result objects are read-only
+                setattr(results, key, val)
+        if self.verbose:
+            logger.info(
+                f"Masking candidate P={period:.4f} d at {len(times)} fitted time(s); "
+                f"{len(missing)} unfitted epoch(s) masked over +-{delta * 24:.1f} h"
+            )
+        epochs = np.round((time - t0) / period).astype(int)
+        unfitted = ~np.isin(epochs, [tt.epoch for tt in times])
+        return mask | (linear & unfitted)
 
     # --- figure ---------------------------------------------------------------
 

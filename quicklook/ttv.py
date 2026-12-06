@@ -417,6 +417,58 @@ def ttv_mask(time, times, margin: float = 1.2) -> np.ndarray:
     return mask
 
 
+def unfitted_epochs(
+    time, period: float, t0: float, duration: float, times, delta: float, margin: float = 1.2
+) -> list[int]:
+    """Epochs with data in their timing window (``t0 + n*P +- delta``) but no accepted fit.
+
+    These are the transits a linear-ephemeris mask can leave behind: too weak,
+    too poorly covered or too displaced to time, so their real position within
+    the window is unknown.
+    """
+    t = np.asarray(time, dtype=float)
+    t = np.sort(t[np.isfinite(t)])
+    if t.size < 2 or not (period > 0 and duration > 0):
+        return []
+    half = delta + margin * duration / 2
+    need = max(1, int(MIN_COVERAGE * duration / _cadence(t)))
+    fitted = {tt.epoch for tt in times}
+    n_lo = int(np.ceil((t[0] - half - t0) / period))
+    n_hi = int(np.floor((t[-1] + half - t0) / period))
+    out = []
+    for n in range(n_lo, n_hi + 1):
+        if n in fitted:
+            continue
+        tc = t0 + n * period
+        lo, mid, hi = np.searchsorted(t, [tc - half, tc, tc + half])
+        # Data on both sides, so a window cut by a gap or the data edge is
+        # not counted as a missed transit.
+        if mid - lo >= need and hi - mid >= need:
+            out.append(n)
+    return out
+
+
+def fitted_signal_mask(
+    time, period: float, t0: float, duration: float, times, delta: float, margin: float = 1.2
+) -> tuple[np.ndarray, list[int]]:
+    """Mask a signal at its fitted mid-times, and over the whole window where unfitted.
+
+    Fitted transits are masked at their own mid-time and duration
+    (``ttv_mask``). An epoch whose fit failed keeps its full timing window
+    ``+- delta`` masked rather than the linear-ephemeris box: a displaced
+    transit could be anywhere in it, and an unmasked one comes back as a
+    spurious signal at the same period in the next search (Li et al. 2019).
+    Returns the mask and the unfitted epochs.
+    """
+    t = np.asarray(time, dtype=float)
+    mask = ttv_mask(t, times, margin=margin)
+    missing = unfitted_epochs(t, period, t0, duration, times, delta, margin)
+    half = delta + margin * duration / 2
+    for n in missing:
+        mask |= np.abs(t - (t0 + n * period)) < half
+    return mask, missing
+
+
 # --- cycle-count ambiguity ------------------------------------------------------------
 
 
