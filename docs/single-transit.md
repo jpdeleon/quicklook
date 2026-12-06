@@ -220,9 +220,18 @@ posterior, `--monotools` (with `--single-event-search`) hands the strongest
 mono or duo detection to [MonoTools](https://github.com/hposborn/MonoTools)
 (Osborn et al. 2022), which fits a transit model with the period marginalised
 over the gaps a mono allows or over the ΔT/n aliases of a duo, using the
-stellar density as a prior. MonoTools is not a quicklook dependency: install
-it into the same environment (`uv pip install MonoTools`; PyMC v5 backend).
-Sampling takes minutes per target. Without the package, or if the fit fails,
+stellar density as a prior. MonoTools 1.0.0 requires Lightkurve 1.11 and SciPy 1.12. Install it in a separate
+environment and point Quicklook to its Python executable:
+
+```sh
+uv venv --python 3.10 ~/.venvs/monotools
+uv pip install --python ~/.venvs/monotools/bin/python 'MonoTools==1.0.0' 'setuptools<81'
+export QUICKLOOK_MONOTOOLS_PYTHON="$HOME/.venvs/monotools/bin/python"
+```
+
+MonoTools 1.0.0 raises a `NameError` in `compute_period_gaps` for a mono
+transit on a continuously observed sector. Quicklook records `failed` for
+that fit. Sampling takes minutes per target. Without the package, or if the fit fails,
 the run continues and `monotools_status` records why.
 
 | Key | Meaning |

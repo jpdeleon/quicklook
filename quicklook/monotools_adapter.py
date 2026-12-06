@@ -4,7 +4,7 @@ MonoTools (H. Osborn; Osborn et al. 2022, A&A 664, A156) fits a transit model
 whose period is marginalised over the gaps a single transit allows, or over
 the ``dT/n`` aliases of a duotransit, with a stellar-density prior. Quicklook
 does not reimplement it: with ``--monotools`` and the package installed
-(``pip install MonoTools``, PyMC v5 backend), the strongest mono or duo
+(PyMC v5 backend, optionally in a separate environment), the strongest mono or duo
 detection is handed to ``MonoTools.fit.monoModel`` and the sampled period
 posterior is summarised into ``tls_results``.
 
@@ -17,17 +17,20 @@ MonoTools calls (``lightcurve.lc.load_lc``, ``lightcurve.multilc.stack``,
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import json
+import os
+import subprocess
+import sys
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
 PLANET_NAME = "00"
 DEFAULT_DRAWS = 500
 DEFAULT_CHAINS = 2
-MONOTOOLS_INSTALL_HINT = (
-    "MonoTools is not installed; install it in this environment "
-    "(e.g. `uv pip install MonoTools`) to use --monotools."
-)
+MONOTOOLS_INSTALL_HINT = "Set QUICKLOOK_MONOTOOLS_PYTHON to the Python executable in a MonoTools environment for --monotools."
 
 
 class MonoToolsUnavailable(ImportError):
@@ -123,7 +126,7 @@ def _import_monotools():
     try:
         from MonoTools import fit, lightcurve
     except ImportError as exc:  # also catches broken optional backends
-        raise MonoToolsUnavailable(MONOTOOLS_INSTALL_HINT) from exc
+        raise MonoToolsUnavailable(f"{MONOTOOLS_INSTALL_HINT} ({exc})") from exc
     return fit, lightcurve
 
 
@@ -144,6 +147,38 @@ def run_monotools(
     ``flux`` is normalised to 1 (``norm1``); time in BTJD (``jd_base`` 2457000).
     Raises ``MonoToolsUnavailable`` when the package is missing.
     """
+    interpreter = os.environ.get("QUICKLOOK_MONOTOOLS_PYTHON")
+    if interpreter:
+        options = dict(
+            tic=int(tic),
+            planet=planet,
+            event_class=event_class,
+            rho_star=rho_star,
+            savefileloc=os.fspath(savefileloc) if savefileloc else None,
+            n_draws=n_draws,
+            n_chains=n_chains,
+        )
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            np.savez(folder / "lc.npz", time=time, flux=flux, flux_err=flux_err)
+            (folder / "options.json").write_text(json.dumps(options))
+            env = os.environ.copy()
+            env.pop("QUICKLOOK_MONOTOOLS_PYTHON")
+            try:
+                proc = subprocess.run([interpreter, __file__, tmp], env=env, check=False)
+            except FileNotFoundError as exc:
+                raise MonoToolsUnavailable(f"{MONOTOOLS_INSTALL_HINT} ({exc})") from exc
+            if proc.returncode == 3:
+                raise MonoToolsUnavailable(MONOTOOLS_INSTALL_HINT)
+            proc.check_returncode()
+            with np.load(folder / "posterior.npz") as summary:
+                return PeriodPosterior(
+                    float(summary["median"]),
+                    float(summary["lower"]),
+                    float(summary["upper"]),
+                    summary["alias_periods"],
+                    summary["alias_probs"],
+                )
     fit, lightcurve = _import_monotools()
     single = lightcurve.lc()
     single.load_lc(
@@ -157,6 +192,11 @@ def run_monotools(
     )
     stacked = lightcurve.multilc(int(tic), "tess", load=False, do_search=False)
     stacked.stack([single])
+    # MonoTools 1.0 reads this TIC row during construction even for a local
+    # light curve. Supply its documented broad fallback for surface gravity.
+    import pandas as pd
+
+    stacked.all_ids["tess"]["data"] = pd.Series({"logg": 4.3, "e_logg": 1.0})
     model = fit.monoModel(int(tic), "tess", lc=stacked, savefileloc=savefileloc)
     if rho_star is not None and np.isfinite(rho_star) and rho_star > 0:
         model.init_starpars(rhostar=[float(rho_star), 0.3 * rho_star, 0.3 * rho_star])
@@ -172,3 +212,15 @@ def run_monotools(
     return summarise_posterior(
         post[f"per_{PLANET_NAME}"].values, post[f"logprob_marg_{PLANET_NAME}"].values
     )
+
+
+if __name__ == "__main__":
+    folder = Path(sys.argv[1])
+    options = json.loads((folder / "options.json").read_text())
+    with np.load(folder / "lc.npz") as lc:
+        try:
+            result = run_monotools(**options, **lc)
+        except MonoToolsUnavailable as exc:
+            print(exc, file=sys.stderr)
+            sys.exit(3)
+    np.savez(folder / "posterior.npz", **asdict(result))

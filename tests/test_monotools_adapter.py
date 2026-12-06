@@ -81,6 +81,7 @@ def _stub_monotools(calls):
 
     class _MultiLC:
         def __init__(self, tic, mission, **kwargs):
+            self.all_ids = {"tess": {"id": tic}}
             calls.append(("multilc", tic, mission, kwargs))
 
         def stack(self, lcs):
@@ -223,3 +224,11 @@ def test_cli_passes_monotools(flag, expected):
     with patch("quicklook.tql.TessQuickLook") as ql:
         CliRunner().invoke(app, ["run", "--name", "TOI-1234", "--sector", "5", "--save"] + flag)
     assert ql.call_args.kwargs["monotools"] is expected
+
+
+def test_external_python_reports_unavailable(tmp_path, monkeypatch):
+    (tmp_path / "MonoTools.py").write_text("raise ImportError('unavailable in worker')")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("QUICKLOOK_MONOTOOLS_PYTHON", sys.executable)
+    with pytest.raises(MonoToolsUnavailable):
+        run_monotools(123, [1, 2], [1, 1], [0.01, 0.01], {}, "mono")
