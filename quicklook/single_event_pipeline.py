@@ -200,6 +200,7 @@ class SingleEventMixin:
             run_monotools,
         )
 
+        density = self.stellar_density or stellar_density(self.exofop_data)
         planet = build_planet_dict(self.event_class, self.unexplained_events, self.duo)
         lc = self.raw_lc
         try:
@@ -210,7 +211,7 @@ class SingleEventMixin:
                 lc.flux_err.value / np.nanmedian(lc.flux.value),
                 planet,
                 self.event_class,
-                rho_star=self._stellar_density(),
+                rho_star=None if density.is_prior else density.value,
                 savefileloc=getattr(self, "outdir", None),
             )
         except MonoToolsUnavailable as exc:

@@ -107,6 +107,11 @@ def _stub_monotools(calls):
 
         def sample_model(self, **kwargs):
             calls.append(("sample_model", kwargs))
+            assert kwargs["overwrite"] is True
+            self.trace = types.SimpleNamespace(posterior=_Posterior())
+
+        def assess_period_from_posterior(self):
+            calls.append(("assess_period_from_posterior",))
             shape = (1, 50, 2)
             per = np.broadcast_to(np.array([700.0, 350.0]), shape)
             logp = np.broadcast_to(np.log([0.3, 0.7]), shape)
@@ -144,6 +149,7 @@ def test_run_monotools_makes_the_documented_calls():
         "add_duo",
         "init_model",
         "sample_model",
+        "assess_period_from_posterior",
     ]
     assert calls[0][1]["flx_system"] == "norm1"
     assert calls[1][3] == {"load": False, "do_search": False}

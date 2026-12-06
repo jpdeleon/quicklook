@@ -165,7 +165,9 @@ def run_monotools(
     add = model.add_duo if event_class == "duo" else model.add_mono
     add(dict(planet), PLANET_NAME)
     model.init_model()
-    model.sample_model(n_draws=n_draws, n_chains=n_chains, cores=n_chains)
+    model.sample_model(n_draws=n_draws, n_chains=n_chains, cores=n_chains, overwrite=True)
+    if f"logprob_marg_{PLANET_NAME}" not in model.trace.posterior:
+        model.assess_period_from_posterior()
     post = model.trace.posterior
     return summarise_posterior(
         post[f"per_{PLANET_NAME}"].values, post[f"logprob_marg_{PLANET_NAME}"].values
