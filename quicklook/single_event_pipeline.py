@@ -44,7 +44,7 @@ from quicklook.single_event_detrend import (
     event_mask,
     is_fast_rotator,
 )
-from quicklook.utils import get_params_from_exofop
+from quicklook.stellar_density import StellarDensity, stellar_density
 
 # TLS signals weaker than this do not make a target "periodic" (SDE 7 is
 # roughly a 1% false-alarm level in Hippke & Heller 2019). Two transits are not
@@ -70,17 +70,6 @@ _PRIMARY_FIELDS = (
     "delta_bic_systematics",
     "dist_to_gap",
 )
-
-
-def _density(params) -> float | None:
-    """M/R^3 in solar units from an ExoFOP stellar-parameter dict, or None."""
-    try:
-        radius, mass = float(params["srad"]), float(params["mass"])
-    except (TypeError, KeyError, ValueError):
-        return None
-    if not (np.isfinite(radius) and np.isfinite(mass) and radius > 0 and mass > 0):
-        return None
-    return mass / radius**3
 
 
 class SingleEventMixin:
@@ -109,26 +98,25 @@ class SingleEventMixin:
     se_window_reason: str = ""
     se_max_duration: float = np.nan
     se_redetrended: bool = False
+    stellar_density: Optional[StellarDensity] = None
     _broken_panels: dict = {}
 
     # --- search -------------------------------------------------------------
 
-    def _stellar_density(self) -> float:
-        """Stellar density in solar units from ExoFOP, or 1 if unknown.
+    def _stellar_density_estimate(self) -> StellarDensity:
+        """Density and its source (ExoFOP M and R, logg and R, or a broad prior)."""
+        density = stellar_density(self.exofop_data)
+        if density.is_prior:
+            logger.warning(
+                "Single-event search: no stellar mass, radius or logg in ExoFOP; "
+                f"using a log-normal density prior ({density.sigma_dex:.1f} dex about "
+                "solar) to set the duration grid and rank duo aliases."
+            )
+        return density
 
-        Uses the TIC row (index 1, as the summary panel does) when it has both
-        radius and mass, otherwise the newest entry that does. The newest entry
-        alone can lack a mass (e.g. TOI-2180), which would silently give solar
-        density.
-        """
-        entries = list((self.exofop_data or {}).get("stellar_parameters") or [])
-        tic_row = entries[1:2]
-        latest = get_params_from_exofop(self.exofop_data or {}, name="stellar_parameters")
-        for params in tic_row + ([latest] if latest else []) + entries[::-1]:
-            density = _density(params)
-            if density is not None:
-                return density
-        return 1.0
+    def _stellar_density(self) -> float:
+        """Stellar density in solar units (the prior's centre when unknown)."""
+        return stellar_density(self.exofop_data).value
 
     def _tls_is_periodic(self) -> bool:
         res = self.tls_results
@@ -165,14 +153,16 @@ class SingleEventMixin:
         """
         if not getattr(self, "single_event_search", False):
             return None
-        rho_star = self._stellar_density()
-        time, flux, res = self._detrend_and_search(rho_star)
+        density = self._stellar_density_estimate()
+        self.stellar_density = density
+        rho_star = density.value
+        time, flux, res = self._detrend_and_search(density)
         periodic = self._tls_is_periodic()
         unexplained = tuple(e for e in res.events if not (periodic and self._explained_by_tls(e)))
         self.single_event_result = res
         self.unexplained_events = unexplained
         self.primary_event = unexplained[0] if unexplained else None
-        self.duo = None if periodic else find_duo(time, unexplained, rho_star, flux)
+        self.duo = None if periodic else find_duo(time, unexplained, rho_star, density.sigma_dex, flux=flux)
         self.event_class = classify_events(
             len(res.events), periodic, len(unexplained), has_duo=self.duo is not None
         )
@@ -205,14 +195,19 @@ class SingleEventMixin:
         )
         return np.geomspace(grid[0], max(cap, 2 * grid[0]), grid.size)
 
-    def _detrend_and_search(self, rho_star):
+    def _detrend_and_search(self, density: StellarDensity):
         """Detrend ``raw_lc`` for the search, search, then repeat with events masked.
 
         The first pass caps trial durations at window / 3, since longer dips are
         partly removed by the detrending. With the events masked the trend no
         longer depends on the window inside them, so the second pass uses the
         full stellar grid and measures long transits at their real duration.
+
+        With a broad density prior the window and the grid cover its 2-sigma
+        range: the low density sets the longest durations, the high density
+        the shortest.
         """
+        rho_star = density.value
         time, raw = self._raw_normalised()
         # LOCoR also disables the rotation-aware window but leaves it at 0 d;
         # only a positive window counts as one the user chose.
@@ -221,9 +216,9 @@ class SingleEventMixin:
         )
         fast = is_fast_rotator(time, raw)
         self.se_window, self.se_window_reason = choose_window(
-            float(self.window_length) or 0.5, rho_star, user_set, fast
+            float(self.window_length) or 0.5, density.low, user_set, fast
         )
-        full_grid = duration_grid(longest_segment(time), _cadence(time), rho_star)
+        full_grid = self._duration_grid(time, density)
         durations = self._search_durations(full_grid)
         edge = float(getattr(self, "edge_cutoff", 0.0) or 0.0)
         flux, trend = detrend(time, raw, self.se_window, edge_cutoff=edge)
@@ -242,6 +237,15 @@ class SingleEventMixin:
         self.se_time, self.se_flux, self.se_trend = time, flux, trend
         return time, flux, res
 
+    @staticmethod
+    def _duration_grid(time, density: StellarDensity) -> np.ndarray:
+        span, cadence = longest_segment(time), _cadence(time)
+        if not density.sigma_dex > 0:
+            return duration_grid(span, cadence, density.value)
+        short = duration_grid(span, cadence, density.high)
+        long = duration_grid(span, cadence, density.low)
+        return np.geomspace(short[0], long[-1], short.size)
+
     def _store_single_event_results(self):
         res, ev = self.single_event_result, self.primary_event
         assert res is not None
@@ -255,6 +259,9 @@ class SingleEventMixin:
             "single_event_window_reason": self.se_window_reason,
             "single_event_max_duration": float(self.se_max_duration),
             "single_event_redetrended": bool(self.se_redetrended),
+            "stellar_density": float(self.stellar_density.value),
+            "stellar_density_source": self.stellar_density.source,
+            "stellar_density_sigma_dex": float(self.stellar_density.sigma_dex),
         }
         for name in _PRIMARY_FIELDS:
             values[f"single_event_{name}"] = float(getattr(ev, name)) if ev else np.nan

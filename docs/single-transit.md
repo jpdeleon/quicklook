@@ -19,8 +19,8 @@ The search runs after TLS on its own detrended light curve (see
    curve for 12 log-spaced durations. The range runs from grazing transits at
    half the longest gap-free stretch of data (not the total span, which can be
    years for stitched sectors) up to eccentric orbits at ~1000 d, using the
-   ExoFOP stellar density (solar if unknown) and capped at 1.5 d. Long-period transits can be much
-   shorter or longer than the usual 1-12 h
+   ExoFOP stellar density (see [Stellar density](#stellar-density)) and capped
+   at 1.5 d. Long-period transits can be much shorter or longer than the usual 1-12 h
    ([Talens, Aigrain et al. 2025](https://doi.org/10.3847/2515-5172/ae2305)).
 2. **Red-noise-aware SNR.** Each trial's depth is divided by the larger of the
    white-noise expectation and the robust scatter of box depths across the
@@ -59,6 +59,23 @@ The search runs after TLS on its own detrended light curve (see
    ([Kovács 2019](https://doi.org/10.1051/0004-6361/201935349)). A half-seen dip
    at the predicted time favours the alias, and flat data there disfavour it.
    |Δχ²| is capped at 100 because the box is only an approximate shape.
+
+## Stellar density
+
+The duration grid, the detrending window floor and the duo alias ranking all
+depend on the host's mean density. It comes from ExoFOP, first as M/R³ and
+otherwise from log g and R (ρ ∝ g/R), trying every stellar-parameter row for
+each method in turn. When neither is available the search no longer assumes
+solar density silently: it logs a warning and uses a log-normal prior,
+log₁₀ ρ ~ N(0, 0.5 dex), whose 2σ range (0.1–10 ρ☉) spans late M dwarfs to
+subgiants. With the prior the duration grid and the window cover that range,
+and the duo duration likelihood is averaged over it. The prior is on log
+density rather than linear density, since a linear prior on the circular
+density biases the impact parameter and radius ratio
+([Gilbert et al. 2022](https://doi.org/10.3847/1538-3881/ac7f2f)). Densities
+measured from the transit itself
+([Sandford & Kipping 2017](https://doi.org/10.3847/1538-3881/aa94bf)) need a
+full fit and are left to it. The source is saved as `stellar_density_source`.
 
 ## Detrending
 
@@ -188,6 +205,9 @@ When the search is enabled, these fields are added to `*_tls.h5`:
 | `single_event_window_reason` | `floor` (raised to 3x the longest trial duration), `pipeline` (already wide enough), `user` or `fast rotator` |
 | `single_event_max_duration` | Longest trial duration in the first pass (days) |
 | `single_event_redetrended` | `True` if events were masked and the light curve re-detrended |
+| `stellar_density` | Density used, in solar units (the prior's centre when unknown) |
+| `stellar_density_source` | `exofop_mass_radius`, `exofop_logg_radius` or `prior` |
+| `stellar_density_sigma_dex` | 1σ width in dex: 0 for catalogue values, 0.5 for the prior |
 
 The GUI's TLS summary page shows `Class`, `N_ev`, `P_min [d]` and `N_alias`
 columns, plus `SE win [d]` (the single-event detrending window), which can be
@@ -197,7 +217,8 @@ sorted and filtered (e.g. type `duo` under Class).
 
 - A single transit gives only a lower limit on the period, never a TLS period.
 - Alias weights are a ranking, not a posterior: they assume uniform impact
-  parameter, a simple eccentricity tail and the catalogue stellar density.
+  parameter, a simple eccentricity tail and the catalogue stellar density
+  (or the broad prior, which flattens the ranking, when ExoFOP has none).
   A full period posterior is step 4 of #42.
 - Hard quality-flag masking already removes momentum-dump cadences, so they
   show up as gaps; check `single_event_dist_to_gap` for events close to one.

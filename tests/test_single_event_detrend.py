@@ -12,6 +12,7 @@ from quicklook.single_event_detrend import (
     window_floor,
 )
 from quicklook.single_event import SingleEvent
+from quicklook.stellar_density import PRIOR_DENSITY
 
 CADENCE = 120 / 86400
 
@@ -173,10 +174,10 @@ def test_pipeline_uses_its_own_wider_window_and_masks_events():
     ql = _pipeline_ql()
     ql.run_single_event_search()
     r = ql.tls_results
-    assert r["single_event_window"] == pytest.approx(window_floor(1.0))
+    assert r["single_event_window"] == pytest.approx(window_floor(PRIOR_DENSITY.low))
     assert r["single_event_window_reason"] == "floor"
     assert r["single_event_redetrended"] is True
-    assert r["single_event_max_duration"] == pytest.approx(window_floor(1.0) / 3)
+    assert r["single_event_max_duration"] == pytest.approx(window_floor(PRIOR_DENSITY.low) / 3)
     assert r["event_class"] == "mono"
     assert r["single_event_depth"] == pytest.approx(0.004, rel=0.15)
     # TLS's own flattened light curve is untouched.
@@ -208,7 +209,7 @@ def test_pipeline_treats_locor_zero_window_as_unset():
     ql.run_single_event_search()
     r = ql.tls_results
     assert r["single_event_window_reason"] == "floor"
-    assert r["single_event_window"] == pytest.approx(window_floor(1.0))
+    assert r["single_event_window"] == pytest.approx(window_floor(PRIOR_DENSITY.low))
 
 
 def test_pipeline_without_events_does_not_redetrend():

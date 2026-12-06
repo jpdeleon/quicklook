@@ -39,6 +39,7 @@ _X_CLIP = 0.99  # avoid the integrable singularity at D = T_central
 _MIN_PERIOD_DURATIONS = 2  # shortest alias considered, in transit durations
 MAX_ALIASES = 5000
 TEMPLATE_DCHI2_CAP = 100.0  # |dchi2| beyond this is clipped (box shape is approximate)
+_N_DENSITY_NODES = 15  # Gauss-Hermite nodes for the log-density marginalisation
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,24 @@ def duration_likelihood(duration: float, t_central: float) -> float:
     return float(edge * np.exp(-(((x - 1) / _DURATION_TAIL_WIDTH) ** 2)))
 
 
+def marginal_duration_likelihood(
+    duration: float, period: float, rho_star: float = 1.0, rho_sigma_dex: float = 0.0
+) -> float:
+    """``duration_likelihood`` averaged over a log-normal stellar density.
+
+    With ``rho_sigma_dex = 0`` this is the point-density likelihood. Otherwise
+    ``log10(rho)`` is Gaussian about ``log10(rho_star)``; the prior is on log
+    density rather than density, which avoids the impact-parameter bias of a
+    linear density prior (Gilbert et al. 2022).
+    """
+    if not rho_sigma_dex > 0:
+        return duration_likelihood(duration, central_duration(period, rho_star))
+    nodes, weights = np.polynomial.hermite_e.hermegauss(_N_DENSITY_NODES)
+    rhos = rho_star * 10 ** (rho_sigma_dex * nodes)
+    values = [duration_likelihood(duration, central_duration(period, r)) for r in rhos]
+    return float(np.dot(weights, values) / weights.sum())
+
+
 def _robust_sigma(flux) -> float:
     d = np.diff(np.asarray(flux, dtype=float))
     return float(1.4826 * np.median(np.abs(d - np.median(d))) / np.sqrt(2))
@@ -126,7 +145,7 @@ def template_dchi2(time, flux, sigma, t0, period, depth, duration, observed=(0,)
     return float(np.clip(dchi2, -TEMPLATE_DCHI2_CAP, TEMPLATE_DCHI2_CAP))
 
 
-def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, flux=None) -> tuple:
+def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, rho_sigma_dex: float = 0.0, *, flux=None) -> tuple:
     """Allowed periods ``dT/n`` for a pair of events, with normalised weights.
 
     With ``flux``, each weight also carries the template term (see module
@@ -149,9 +168,9 @@ def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, flu
         period = delta_t / n
         if not period_is_allowed(time, first.t0, duration, period, cadence, observed=(0, n)):
             continue
-        t_central = central_duration(period, rho_star)
+        likelihood = marginal_duration_likelihood(duration, period, rho_star, rho_sigma_dex)
         with np.errstate(divide="ignore"):
-            log_w = np.log(period**PERIOD_PRIOR_INDEX * duration_likelihood(duration, t_central))
+            log_w = np.log(period**PERIOD_PRIOR_INDEX * likelihood)
         dchi2 = 0.0
         if flux is not None:
             dchi2 = template_dchi2(
@@ -169,13 +188,13 @@ def duo_aliases(time, a: SingleEvent, b: SingleEvent, rho_star: float = 1.0, flu
     return tuple(DuoAlias(p, n, float(wi), d) for (p, n, _, d), wi in zip(kept, w))
 
 
-def find_duo(time, events, rho_star: float = 1.0, flux=None) -> DuoPair | None:
+def find_duo(time, events, rho_star: float = 1.0, rho_sigma_dex: float = 0.0, *, flux=None) -> DuoPair | None:
     """The strongest pair of consistent events with at least one allowed alias."""
     pairs = sorted(combinations(events, 2), key=lambda ab: -(ab[0].snr + ab[1].snr))
     for a, b in pairs:
         if not events_consistent(a, b):
             continue
-        aliases = duo_aliases(time, a, b, rho_star, flux)
+        aliases = duo_aliases(time, a, b, rho_star, rho_sigma_dex, flux=flux)
         if not aliases:
             continue
         first, second = sorted((a, b), key=lambda e: e.t0)
