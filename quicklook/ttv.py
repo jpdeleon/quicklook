@@ -62,6 +62,9 @@ BETA_N_TIMESCALES = 5
 BETA_MIN_BINS = 10  # per timescale; fewer and that timescale is skipped
 BETA_MASK_DURATIONS = 1.0  # out of transit = beyond this many durations from each mid-time
 BETA_MAX = 10.0
+ANOMALY_SNR_MIN = 4.0  # in-transit residual bump (binned) flagged above this many sigma
+ANOMALY_BIN_INGRESS = 1.0  # residual bin width in ingress durations (spot crossings last ~that)
+_ANOMALY_MIN_BIN_POINTS = 3
 CHAIN_MIN_EVENTS = 3
 CHAIN_TOL_DURATIONS = 1.0  # each event within this many durations of t0 + n*P
 CHAIN_P_MIN = 0.5  # days
@@ -417,6 +420,69 @@ def ttv_mask(time, times, margin: float = 1.2) -> np.ndarray:
     return mask
 
 
+# --- spot and facula crossings ----------------------------------------------------------
+
+
+def _binned_means(x, y, width):
+    edges = np.arange(x.min(), x.max() + width, width)
+    idx = np.digitize(x, edges)
+    counts = np.bincount(idx)
+    sums = np.bincount(idx, weights=y)
+    keep = counts >= _ANOMALY_MIN_BIN_POINTS
+    return sums[keep] / counts[keep], counts[keep]
+
+
+def in_transit_anomaly(time, flux, tt: TransitTime, duration: float | None = None) -> float:
+    """Largest binned in-transit residual of one fitted transit, in sigma.
+
+    Fits a linear baseline and depth for the trapezoid at the fitted
+    mid-time with the common ``duration`` (default: the transit's own),
+    bins the residuals on about an ingress timescale, and returns the largest
+    |bin mean| inside the transit over the out-of-transit bin scatter. Using
+    the common duration matters: a free per-transit fit absorbs a large spot
+    by shrinking its duration and shifting its mid-time. A starspot crossed by the
+    planet gives a positive bump, a facula a negative one; either shifts the
+    fitted mid-time (Baluev et al. 2022; Mazeh et al. 2013). NaN when there
+    are too few points.
+    """
+    dur = float(tt.duration if duration is None else duration)
+    t, f = np.asarray(time, dtype=float), np.asarray(flux, dtype=float)
+    ok = np.isfinite(t) & np.isfinite(f)
+    t, f = t[ok], f[ok]
+    sel = np.abs(t - tt.tc) < 1.5 * dur
+    t, f = t[sel], f[sel]
+    if t.size < 20:
+        return np.nan
+    design = np.column_stack([np.ones_like(t), t - tt.tc, -trapezoid(t, tt.tc, dur)])
+    coef, *_ = np.linalg.lstsq(design, f, rcond=None)
+    resid = f - design @ coef
+    ingress = INGRESS_FRACTION * dur
+    width = max(ANOMALY_BIN_INGRESS * ingress, _ANOMALY_MIN_BIN_POINTS * _cadence(t))
+    x = t - tt.tc
+    bottom = np.abs(x) < dur / 2
+    outside = np.abs(x) > dur / 2
+    if bottom.sum() < 2 * _ANOMALY_MIN_BIN_POINTS or outside.sum() < 4 * _ANOMALY_MIN_BIN_POINTS:
+        return np.nan
+    inside_means, _ = _binned_means(x[bottom], resid[bottom], width)
+    out_means, out_counts = _binned_means(x[outside], resid[outside], width)
+    if inside_means.size == 0 or out_means.size < 3:
+        return np.nan
+    # Bin scatter out of transit; floored at the white-noise expectation.
+    white = _scatter(resid) / np.sqrt(np.median(out_counts))
+    sigma = max(float(1.4826 * np.median(np.abs(out_means - np.median(out_means)))), white)
+    return float(np.max(np.abs(inside_means)) / sigma) if sigma > 0 else np.nan
+
+
+def anomalous_epochs(time, flux, times, snr_min: float = ANOMALY_SNR_MIN):
+    """Per-transit anomaly S/N against the median duration, and the epochs above ``snr_min``."""
+    if not len(times):
+        return np.array([], dtype=float), []
+    duration = float(np.median([tt.duration for tt in times]))
+    snrs = np.array([in_transit_anomaly(time, flux, tt, duration) for tt in times], dtype=float)
+    flagged = [tt.epoch for tt, s in zip(times, snrs) if np.isfinite(s) and s >= snr_min]
+    return snrs, flagged
+
+
 def unfitted_epochs(
     time, period: float, t0: float, duration: float, times, delta: float, margin: float = 1.2
 ) -> list[int]:
@@ -583,6 +649,8 @@ __all__ = [
     "snr_threshold",
     "fit_transit_time",
     "fit_transit_times",
+    "anomalous_epochs",
+    "in_transit_anomaly",
     "linear_ephemeris",
     "trapezoid",
     "ttv_mask",

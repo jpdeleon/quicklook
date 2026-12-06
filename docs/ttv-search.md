@@ -91,7 +91,18 @@ connects it to the pipeline:
    within 3% of 1, 2, 3, 1/2 or 1/3 times the rotation period (`Prot_gls`, else
    `Prot_ls`). Finally the median per-transit S/N of the timed transits must be
    at least 10 (`TTV_DETECTION_SNR_MIN`): fits to shallower transits wander, and
-   their quoted timing errors fall 4-10 times short of the scatter. The summary
+   their quoted timing errors fall 4-10 times short of the scatter. Spot and
+   facula crossings are checked per transit: each transit is refitted with
+   the median duration at its fitted mid-time, its residuals are binned on an
+   ingress timescale, and the largest in-transit bin over the out-of-transit
+   bin scatter is stored in `ttv_anomaly_snrs`. Transits at 4σ or more count as
+   anomalous (`ttv_n_anomalous`). If the TTV is no longer significant once
+   they are dropped, `ttv_spot_crossing` is set and the detection is rejected:
+   spots occulted near ingress or egress drag the fitted mid-time
+   ([Baluev et al. 2022](https://doi.org/10.51194/vak2021.2022.1.1.075);
+   [Mazeh et al. 2013](https://doi.org/10.1088/0067-0049/208/2/16)). The common
+   duration matters, because a free per-transit fit absorbs a large spot by
+   shrinking the duration and shifting the mid-time. The summary
    panel and O−C title say "rejected (vetting)" when a raw detection fails these
    checks.
 5. **Masking at fitted times.** The iterative re-search (`--iterative`)
@@ -246,6 +257,8 @@ These fields are added to `*_tls.h5`:
 | `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias, median per-transit S/N ≥ 10) |
 | `ttv_detected_raw` | TTVs significant by both p-values, before vetting |
 | `ttv_beta` | Red-noise factor applied to every `ttv_tc_errs` (≥ 1) |
+| `ttv_anomaly_snrs`, `ttv_n_anomalous` | Per-transit in-transit residual bump (σ) and the number ≥ 4σ |
+| `ttv_spot_crossing` | True if the TTV vanishes without the anomalous transits (vetoed); None if none are anomalous |
 | `ttv_period_match` | Timed period within 1% of a catalogue period (`None` if none is known) |
 | `ttv_rotation_alias` | Timed period aliases the rotation period (`None` if unknown) |
 | `ttv_snr_median`, `ttv_low_snr` | Median per-transit S/N of the timed transits, and whether it is below 10 (`None` if nothing was timed) |
