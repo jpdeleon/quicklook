@@ -230,8 +230,9 @@ export QUICKLOOK_MONOTOOLS_PYTHON="$HOME/.venvs/monotools/bin/python"
 ```
 
 MonoTools 1.0.0 raises a `NameError` in `compute_period_gaps` for a mono
-transit on a continuously observed sector. Quicklook records `failed` for
-that fit. Sampling takes minutes per target. Without the package, or if the fit fails,
+transit on a continuously observed sector. A two-sector duo smoke test also
+raised a cadence-key `KeyError` in MonoTools' `init_GP` for a short light
+curve. Quicklook records `failed` for these fits. Sampling takes minutes per target. Without the package, or if the fit fails,
 the run continues and `monotools_status` records why.
 
 | Key | Meaning |
