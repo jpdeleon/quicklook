@@ -162,7 +162,11 @@ class SingleEventMixin:
         self.single_event_result = res
         self.unexplained_events = unexplained
         self.primary_event = unexplained[0] if unexplained else None
-        self.duo = None if periodic else find_duo(time, unexplained, rho_star, density.sigma_dex)
+        self.duo = (
+            None
+            if periodic
+            else find_duo(time, unexplained, rho_star, density.sigma_dex, flux=flux)
+        )
         self.event_class = classify_events(
             len(res.events), periodic, len(unexplained), has_duo=self.duo is not None
         )
@@ -281,6 +285,7 @@ class SingleEventMixin:
                 "n_aliases": 0,
                 "p_aliases": np.array([], dtype=float),
                 "p_alias_weights": np.array([], dtype=float),
+                "p_alias_template_dchi2": np.array([], dtype=float),
                 "p_best": np.nan,
             }
         return {
@@ -290,6 +295,7 @@ class SingleEventMixin:
             "n_aliases": len(duo.aliases),
             "p_aliases": np.array([a.period for a in duo.aliases]),
             "p_alias_weights": np.array([a.weight for a in duo.aliases]),
+            "p_alias_template_dchi2": np.array([a.template_dchi2 for a in duo.aliases]),
             "p_best": float(duo.best.period),
         }
 

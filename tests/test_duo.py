@@ -142,3 +142,56 @@ def test_detector_and_pairing_on_two_sector_light_curve():
     pair = find_duo(t, events)
     assert pair is not None
     assert pair.delta_t == pytest.approx(700.0, abs=0.1)
+
+
+# --- template scoring of partial coverage (Kovacs 2019) ------------------------------
+
+# Sector 1 ends half-way through the transit that P = 25 d (n = 28) predicts at
+# t = 35, so that alias survives the coverage cut but the partial data test it.
+PARTIAL = ((0.0, 35.0), (700.0, 727.0))
+N_PARTIAL = 28
+
+
+def _flux(time, t0s, depth=0.004, duration=0.3, noise=1e-3, seed=0):
+    f = 1 + np.random.default_rng(seed).normal(0, noise, time.size)
+    for t0 in t0s:
+        f[np.abs(time - t0) < duration / 2] -= depth
+    return f
+
+
+def _weight(aliases, n):
+    return next(a.weight for a in aliases if a.n == n)
+
+
+def test_template_dchi2_is_zero_without_data_at_predicted_epochs():
+    from quicklook.duo import template_dchi2
+
+    t = _time()
+    f = _flux(t, (10.0, 710.0))
+    assert template_dchi2(t, f, 1e-3, 10.0, 700.0, 0.004, 0.3, observed=(0, 1)) == 0.0
+
+
+def test_half_seen_dip_favours_its_alias():
+    t = _time(PARTIAL)
+    a, b = _event(10.0), _event(710.0)
+    prior = duo_aliases(t, a, b)
+    assert any(x.n == N_PARTIAL for x in prior)
+    seen = duo_aliases(t, a, b, flux=_flux(t, (10.0, 35.0, 710.0)))
+    flat = duo_aliases(t, a, b, flux=_flux(t, (10.0, 710.0)))
+    alias_seen = next(x for x in seen if x.n == N_PARTIAL)
+    alias_flat = next(x for x in flat if x.n == N_PARTIAL)
+    assert alias_seen.template_dchi2 < -10 < 10 < alias_flat.template_dchi2
+    assert _weight(seen, N_PARTIAL) > _weight(prior, N_PARTIAL) > _weight(flat, N_PARTIAL)
+    assert max(seen, key=lambda x: x.weight).n == N_PARTIAL
+    assert sum(x.weight for x in seen) == pytest.approx(1.0)
+
+
+def test_aliases_without_partial_coverage_keep_their_relative_weights():
+    t = _time(PARTIAL)
+    a, b = _event(10.0), _event(710.0)
+    prior = {x.n: x.weight for x in duo_aliases(t, a, b)}
+    scored = {x.n: x for x in duo_aliases(t, a, b, flux=_flux(t, (10.0, 710.0)))}
+    untouched = [n for n, x in scored.items() if x.template_dchi2 == 0.0]
+    assert len(untouched) >= 2
+    n1, n2 = untouched[:2]
+    assert scored[n1].weight / scored[n2].weight == pytest.approx(prior[n1] / prior[n2])

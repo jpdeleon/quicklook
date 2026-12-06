@@ -51,7 +51,14 @@ The search runs after TLS on its own detrended light curve (see
    prior) and by how likely the observed duration is for a transit at that
    period around the host star
    ([Osborn et al. 2016](https://doi.org/10.1093/mnras/stw137)), with a tail for
-   eccentric orbits.
+   eccentric orbits. Finally the partial data each survivor does not rule out (a
+   predicted transit cut by a gap edge or too thinly sampled to count as
+   covered) are tested: a box with the events' mean depth and duration is laid
+   on those cadences, and the alias weight is multiplied by exp(−Δχ²/2), where
+   Δχ² is the chi-square with the box minus without
+   ([Kovács 2019](https://doi.org/10.1051/0004-6361/201935349)). A half-seen dip
+   at the predicted time favours the alias, and flat data there disfavour it.
+   |Δχ²| is capped at 100 because the box is only an approximate shape.
 
 ## Stellar density
 
@@ -192,6 +199,7 @@ When the search is enabled, these fields are added to `*_tls.h5`:
 | `event_t0s`, `event_durations`, `event_depths`, `event_snrs` | All detected events |
 | `duo_t0s`, `duo_delta_t`, `duo_depth_ratio` | The duotransit pair (empty/NaN otherwise) |
 | `n_aliases`, `p_aliases`, `p_alias_weights` | Allowed periods ΔT/n and their normalised weights |
+| `p_alias_template_dchi2` | Per alias: χ² with the box at its partially covered predicted transits minus without (0 if there are none; < 0 favours the alias) |
 | `p_best` | Most likely alias (days) |
 | `single_event_window` | Biweight window used by the single-event detrending (days) |
 | `single_event_window_reason` | `floor` (raised to 3x the longest trial duration), `pipeline` (already wide enough), `user` or `fast rotator` |
