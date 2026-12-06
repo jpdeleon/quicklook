@@ -159,6 +159,59 @@ def test_iterative_search_runs_on_the_fitted_time_mask():
     assert _residual_depth(seen[0], tcs) == 0.0
 
 
+def test_unfitted_displaced_transit_is_masked_over_its_window_and_counted():
+    ql = _ql(ALTERNATING)
+    ql.run_ttv_search()
+    # Simulate a failed fit on one displaced transit.
+    dropped = ql.ttv_times[4]
+    ql.ttv_times = tuple(tt for tt in ql.ttv_times if tt is not dropped)
+    mask = ql.primary_transit_mask(ql.flat_lc)
+    tcs = T0 + PERIOD * np.arange(N_TRANSITS) + ALTERNATING
+    assert _residual_depth(ql.flat_lc[~mask], tcs) == 0.0
+    assert ql.tls_results["ttv_n_unfitted"] == 1
+    assert list(ql.tls_results["ttv_unfitted_epochs"]) == [dropped.epoch]
+
+
+def test_iterative_candidate_is_masked_at_its_fitted_times():
+    # A second planet with large TTVs: after it is found, its displaced
+    # transits must not stay in the light curve for the next pass.
+    p2, t02, n2 = 4.1, 2.3, 10
+    shifts2 = 0.08 * np.where(np.arange(n2) % 2, 1, -1)
+    ql = _ql()
+    lc = ql.flat_lc
+    flux = lc.flux.value.copy()
+    for k, s in enumerate(shifts2):
+        flux -= DEPTH * trapezoid(lc.time.value, t02 + k * p2 + s, DUR)
+    ql.flat_lc = ql.raw_lc = LightCurve(time=lc.time.value, flux=flux, flux_err=lc.flux_err.value)
+    ql.min_sde_iterative, ql.max_planets = 5.0, None
+    ql.run_ttv_search()
+    second = _TLSResult({"SDE": 15.0, "period": p2, "T0": t02, "duration": DUR})
+    seen = []
+
+    def fake_search(lc, *args, **kwargs):
+        seen.append(lc)
+        return second if len(seen) == 1 else _TLSResult({"SDE": 1.0})
+
+    with (
+        patch.object(ql, "_tls_search", side_effect=fake_search),
+        patch.object(ql, "_compute_vetting_metrics", return_value={}),
+    ):
+        candidates = ql.run_iterative_tls()
+    assert len(candidates) == 2 and len(seen) == 2
+    tcs2 = t02 + p2 * np.arange(n2) + shifts2
+    linear = seen[0][~ql._transit_mask_for_lc(seen[0], second)]
+    assert _residual_depth(linear, tcs2) > DEPTH / 4
+    assert _residual_depth(seen[1], tcs2) == 0.0
+    assert candidates[1]["n_fitted_transits"] >= n2 - 1
+
+
+def test_iterative_candidate_mask_is_linear_without_ttv_search():
+    ql = _ql(enabled=False)
+    res = _TLSResult({"SDE": 15.0, "period": 4.1, "T0": 2.3, "duration": DUR})
+    linear = ql._transit_mask_for_lc(ql.flat_lc, res)
+    assert np.array_equal(ql.candidate_transit_mask(ql.flat_lc, res), linear)
+
+
 # --- chaining single events -----------------------------------------------------------
 
 
