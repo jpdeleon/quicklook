@@ -65,6 +65,23 @@ connects it to the pipeline:
    leave-worst-out check brings this to 0 of 120. At 2-min cadence with a
    2.6 min timing error, a 6 min sinusoidal TTV is detected 70% of the time
    and a 12 min one every time.
+   **Correlated noise.** `scripts/calibrate_ttv_pvalue.py` injects one
+   sector of transits (P = 2.5 d, 2.4 h) into white plus AR(1) noise
+   (ARIMA(1,0,0), correlation time ~1.6 h), where white-noise fits understate
+   timing errors ([Kálmán et al. 2022](https://doi.org/10.48550/arxiv.2208.01716)).
+   200 linear and 60 TTV (±22 min sinusoid) injections per depth:
+
+   | Depth | Per-transit S/N | O−C χ²/dof raw → β | False alarms raw → S/N-gated | TTV recovered raw → gated |
+   |---|---|---|---|---|
+   | 1.0 ppt | 8.4 | 12.2 → 2.73 | 9.0% → 0.5% | 67% → 3% |
+   | 1.5 ppt | 12.1 | 4.14 → 0.94 | 0% → 0% | 92% → 88% |
+   | 3.0 ppt | 24.0 | 2.69 → 0.60 | 0% → 0% | 100% → 100% |
+
+   Above the vetting S/N gate (step 4), β brings the null χ²/dof to about 1
+   and `ttv_pvalue` is calibrated. Below it the mid-time distribution is far
+   from Gaussian ([Judkovsky, Ofir & Aharonson 2023](https://doi.org/10.3847/1538-3881/ad07ce))
+   and the raw test over-flags; the gate is what rejects those. Tested in
+   `tests/test_ttv_calibration.py`.
 4. **Vetting.** Once the rotation period is known (in
    `append_tls_results`), `vet_ttv_detection` turns the statistical verdict
    (`ttv_detected_raw`) into `ttv_detected`. It requires that the timed period
@@ -89,8 +106,16 @@ connects it to the pipeline:
    panel and O−C title say "rejected (vetting)" when a raw detection fails these
    checks.
 5. **Masking at fitted times.** The iterative re-search (`--iterative`)
-   removes the primary's transits at their fitted times. Epochs without a fit
-   keep the linear-ephemeris mask.
+   removes the primary's transits at their fitted times. An epoch whose fit
+   failed but that has data on both sides of its prediction is masked over its
+   whole ±`ttv_delta` window, since a displaced transit could be anywhere in
+   it; the count is saved as `ttv_n_unfitted`. Every later candidate is
+   treated the same way: its transits are fitted on the remaining light curve
+   and masked where they are, so its displaced transits do not come back as a
+   new signal at the same period. The search repeats until no candidate
+   passes the SDE cut
+   ([Li et al. 2019](https://doi.org/10.1088/1538-3873/aaf44d)). Epochs with
+   too little data for either keep the linear-ephemeris mask.
 6. **Cycle-count ambiguity.** Between fitted transits more than 30 d apart
    (e.g. sectors a year apart), the orbit count can be off by one. Every
    ±1-cycle shift per gap (up to 4 gaps) whose linear fit is within Δχ² = 9 of
@@ -133,6 +158,22 @@ margin — Hippke & Heller (2019) report measurable depth bias persisting past
 that ratio for biweight. A fixed `--window-length 1` (d) — about 5–6× the
 duration — fixes it: fewer in-transit points fall inside each window, so the
 local robust mean isn't pulled toward the transit.
+
+## River diagram
+
+Whenever an ephemeris is timed, `<name>_river.png` is written next to the
+summary figure. Each row is one orbit and each column a phase bin within
+±3 transit durations of the linear prediction, coloured by flux. A strictly
+periodic transit is a vertical stripe; TTVs make it wiggle or drift, and a
+slightly wrong period makes it slant. Orbits without data are blank rows.
+Fitted mid-times are circled and single-event detections marked with a cross.
+The O−C panel on the right shares the epoch axis; it is measured against the
+weighted linear fit through the fitted times, while the river is centred on
+the input ephemeris. TTVs smear the phase-folded transit, which is how they
+bias box searches ([Leleu et al. 2021](https://doi.org/10.1051/0004-6361/202141471)).
+Regenerate the example below with `uv run scripts/plot_river_example.py`.
+
+![River diagram of a synthetic ±72 min TTV](img/ttv-river.png)
 
 ## Diagnostic figures for active stars
 
@@ -228,6 +269,8 @@ These fields are added to `*_tls.h5`:
 | `ttv_delta` | Half-width of the mid-time search window (days) |
 | `ttv_epochs`, `ttv_tcs`, `ttv_tc_errs`, `ttv_durations`, `ttv_depths`, `ttv_snrs`, `ttv_oc` | Per-transit fits |
 | `ttv_n_cycle_solutions`, `ttv_alt_periods` | Number of cycle-count solutions and the periods of the alternatives |
+| `ttv_n_unfitted`, `ttv_unfitted_epochs` | Covered epochs whose fit failed, masked over their whole timing window (set with `--iterative`) |
+| `n_fitted_transits`, `n_unfitted_transits` | Per iterative candidate: transits masked at fitted times, and unfitted epochs masked over their window |
 
 The GUI's TLS summary page shows `TTV [min]` (red when detected) and `p_TTV`
 columns, which can be sorted and filtered.
@@ -246,6 +289,20 @@ flagged. HIP 67522 and TIC 434398831 timed stellar variability (1.42 d and
 rejects them. HAT-P-70 (χ²/dof 7.6 after β, 8 transits) is still flagged
 although no TTVs are published for it. Treat a single-sector FFI detection as
 a candidate for follow-up, not a result.
+
+**Rate against Kepler.** `ql ttv-rate <dir>` compares a batch's detection
+rate (targets with ≥ 3 timed transits) with the Kepler TTV catalogue
+([Mazeh et al. 2013](https://doi.org/10.1088/0067-0049/208/2/16): 130 of 1960
+KOIs with highly significant TTVs, 143 including small short-period
+modulations, 7.3%). One TESS sector is far less sensitive than twelve Kepler
+quarters, so a rate well above Kepler's points to false alarms. It also
+reports the Spearman rank correlation between orbital period and TTV
+amplitude among detections, which should not be negative (Mazeh et al. find
+the TTV period correlated with orbital period and amplitude). On the young-host
+batch, the pre-vetting outputs (`biweight_hardest`, 39 timed targets) give
+7/39 = 18% (95% CI 7.5–34%), p = 0.02 for a rate this high at Kepler's, while
+the vetted run (`notch_hard`, 42 timed) gives 1/42 = 2.4% (0.1–13%),
+consistent with Kepler.
 
 ## Caveats
 

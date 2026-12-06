@@ -837,6 +837,27 @@ def shared_epochs(
     )
 
 
+@app.command(name="ttv-rate")
+def ttv_rate(
+    input_dir: str = typer.Argument(..., help="Directory of *_tls.h5 files from one batch"),
+):
+    """Compare a batch's TTV detection rate with the Kepler catalogue (Mazeh et al. 2013).
+
+    A rate well above Kepler's (1960 KOIs, 143 with TTVs) over one or a few
+    TESS sectors points to false alarms; also checks that the TTV amplitude
+    does not fall with orbital period among detections.
+    """
+    from quicklook.ttv_rates import compare_with_kepler, format_comparison, load_records
+
+    if not os.path.isdir(input_dir):
+        raise typer.BadParameter(f"{input_dir} is not a directory")
+    try:
+        comparison = compare_with_kepler(load_records(input_dir))
+    except ValueError as e:
+        raise typer.BadParameter(str(e)) from e
+    typer.echo(format_comparison(comparison))
+
+
 @app.command(name="rank-tls")
 def rank_tls(
     input_dir: str = typer.Argument(..., help="Directory containing the original files"),

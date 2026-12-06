@@ -1907,7 +1907,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
                     f"depth={_get_frac_depth(results) * 1e3:.2f} ppt"
                 )
 
-            remaining = remaining[~self._transit_mask_for_lc(remaining, results)]
+            # At fitted times with --ttv-search, so displaced transits of this
+            # candidate do not return as a new signal at the same period.
+            remaining = remaining[~self.candidate_transit_mask(remaining, results)]
 
         self.iterative_tls_results = candidates
         return candidates
