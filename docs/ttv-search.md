@@ -65,6 +65,23 @@ connects it to the pipeline:
    leave-worst-out check brings this to 0 of 120. At 2-min cadence with a
    2.6 min timing error, a 6 min sinusoidal TTV is detected 70% of the time
    and a 12 min one every time.
+   **Correlated noise.** `scripts/calibrate_ttv_pvalue.py` injects one
+   sector of transits (P = 2.5 d, 2.4 h) into white plus AR(1) noise
+   (ARIMA(1,0,0), correlation time ~1.6 h), where white-noise fits understate
+   timing errors ([Kálmán et al. 2022](https://doi.org/10.48550/arxiv.2208.01716)).
+   200 linear and 60 TTV (±22 min sinusoid) injections per depth:
+
+   | Depth | Per-transit S/N | O−C χ²/dof raw → β | False alarms raw → S/N-gated | TTV recovered raw → gated |
+   |---|---|---|---|---|
+   | 1.0 ppt | 8.4 | 12.2 → 2.73 | 9.0% → 0.5% | 67% → 3% |
+   | 1.5 ppt | 12.1 | 4.14 → 0.94 | 0% → 0% | 92% → 88% |
+   | 3.0 ppt | 24.0 | 2.69 → 0.60 | 0% → 0% | 100% → 100% |
+
+   Above the vetting S/N gate (step 4), β brings the null χ²/dof to about 1
+   and `ttv_pvalue` is calibrated. Below it the mid-time distribution is far
+   from Gaussian ([Judkovsky, Ofir & Aharonson 2023](https://doi.org/10.3847/1538-3881/ad07ce))
+   and the raw test over-flags; the gate is what rejects those. Tested in
+   `tests/test_ttv_calibration.py`.
 4. **Vetting.** Once the rotation period is known (in
    `append_tls_results`), `vet_ttv_detection` turns the statistical verdict
    (`ttv_detected_raw`) into `ttv_detected`. It requires that the timed period
