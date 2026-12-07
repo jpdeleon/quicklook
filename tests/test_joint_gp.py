@@ -63,9 +63,9 @@ def test_iterative_joint_gp_masks_raw_input(mock_light_curve, monkeypatch):
     assert ql.run_iterative_tls(min_sde=5, max_planets=2) == [ql.tls_results]
 
 
-def test_joint_gp_rejects_precession_search():
+def test_joint_gp_rejects_tdv_search():
     with pytest.raises(InvalidInputError, match="gp-joint"):
-        TessQuickLook("TOI-6109", flatten_method="gp-joint", precession_search=True)
+        TessQuickLook("TOI-6109", flatten_method="gp-joint", tdv_search=True)
 
 
 def _two_sector_lc():

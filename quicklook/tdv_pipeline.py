@@ -1,12 +1,12 @@
-"""Precession search glue for ``TessQuickLook`` (#63; kept out of tql.py for size).
+"""TDV search glue for ``TessQuickLook`` (#63; kept out of tql.py for size).
 
-``PrecessionMixin`` expects the host to provide ``flat_lc``, ``tls_results``,
-``verbose``, ``precession_search`` and ``_sector_spans`` (recorded when several
+``TdvMixin`` expects the host to provide ``flat_lc``, ``tls_results``,
+``verbose``, ``tdv_search`` and ``_sector_spans`` (recorded when several
 sectors are stitched), plus ``TTVMixin._custom_ephemeris``,
 ``SingleEventMixin._tls_is_periodic`` and ``_stellar_prior_kwargs``.
 
-``precession_mode`` picks the branch: ``planet`` (per-sector ``b``),
-``eb`` (per-sector inner-binary inclination, ``quicklook.precession_eb``) or
+``tdv_mode`` picks the branch: ``planet`` (per-sector ``b``),
+``eb`` (per-sector inner-binary inclination, ``quicklook.tdv_eb``) or
 ``auto`` (``eb`` when SIMBAD classifies the target as an eclipsing binary).
 """
 
@@ -20,37 +20,37 @@ import matplotlib.pyplot as pl
 import numpy as np
 from loguru import logger
 
-from quicklook.plot_precession import plot_eb_precession, plot_precession, plot_sector_folds
-from quicklook.precession import (
+from quicklook.plot_tdv import plot_eb_tdv, plot_tdv, plot_sector_folds
+from quicklook.tdv import (
     MIN_SECTORS,
-    PrecessionResult,
+    TdvResult,
     a_rs_from_star,
-    search_precession,
+    search_tdv,
 )
-from quicklook.precession_eb import EBPrecessionResult, search_eb_precession
+from quicklook.tdv_eb import EBTdvResult, search_eb_tdv
 
-PRECESSION_MODES = ("auto", "planet", "eb")
+TDV_MODES = ("auto", "planet", "eb")
 _EB_OTYPE = re.compile(r"eclbin|eclipsing binary|^eb\*", re.IGNORECASE)
-AnyPrecessionResult = Union[PrecessionResult, EBPrecessionResult]
+AnyTdvResult = Union[TdvResult, EBTdvResult]
 
-PRECESSION_FIGURE_SUFFIX = "_precession.png"
-PRECESSION_FOLDS_SUFFIX = "_precession_folds.png"
+TDV_FIGURE_SUFFIX = "_tdv.png"
+TDV_FOLDS_SUFFIX = "_tdv_folds.png"
 _SECTOR_ARRAY_FIELDS = {
-    "precession_sectors": "sector",
-    "precession_t_mid": "t_mid",
-    "precession_b": "b",
-    "precession_b_err": "b_err",
-    "precession_rp_rs": "rp_rs",
-    "precession_rp_rs_err": "rp_rs_err",
-    "precession_depth": "depth",
-    "precession_depth_err": "depth_err",
-    "precession_t14": "t14",
-    "precession_t14_err": "t14_err",
-    "precession_dt0": "dt0",
-    "precession_cadence": "cadence",
-    "precession_crowdsap": "crowdsap",
-    "precession_flfrcsap": "flfrcsap",
-    "precession_corr_b_rp": "corr_b_rp",
+    "tdv_sectors": "sector",
+    "tdv_t_mid": "t_mid",
+    "tdv_b": "b",
+    "tdv_b_err": "b_err",
+    "tdv_rp_rs": "rp_rs",
+    "tdv_rp_rs_err": "rp_rs_err",
+    "tdv_depth": "depth",
+    "tdv_depth_err": "depth_err",
+    "tdv_t14": "t14",
+    "tdv_t14_err": "t14_err",
+    "tdv_dt0": "dt0",
+    "tdv_cadence": "cadence",
+    "tdv_crowdsap": "crowdsap",
+    "tdv_flfrcsap": "flfrcsap",
+    "tdv_corr_b_rp": "corr_b_rp",
 }
 _SCALAR_FIELDS = (
     "a_rs",
@@ -68,23 +68,23 @@ _SCALAR_FIELDS = (
     "years_to_exit",
 )
 _EB_SECTOR_ARRAY_FIELDS = {
-    "precession_sectors": "sector",
-    "precession_t_mid": "t_mid",
-    "precession_inc": "inc",
-    "precession_inc_err": "inc_err",
-    "precession_b": "b",
-    "precession_b_err": "b_err",
-    "precession_depth": "depth",
-    "precession_depth_err": "depth_err",
-    "precession_depth_data": "depth_data",
-    "precession_depth_data_err": "depth_data_err",
-    "precession_t14": "t14",
-    "precession_t14_err": "t14_err",
-    "precession_dt0": "dt0",
-    "precession_cadence": "cadence",
-    "precession_crowdsap": "crowdsap",
-    "precession_flfrcsap": "flfrcsap",
-    "precession_has_secondary": "has_secondary",
+    "tdv_sectors": "sector",
+    "tdv_t_mid": "t_mid",
+    "tdv_inc": "inc",
+    "tdv_inc_err": "inc_err",
+    "tdv_b": "b",
+    "tdv_b_err": "b_err",
+    "tdv_depth": "depth",
+    "tdv_depth_err": "depth_err",
+    "tdv_depth_data": "depth_data",
+    "tdv_depth_data_err": "depth_data_err",
+    "tdv_t14": "t14",
+    "tdv_t14_err": "t14_err",
+    "tdv_dt0": "dt0",
+    "tdv_cadence": "cadence",
+    "tdv_crowdsap": "crowdsap",
+    "tdv_flfrcsap": "flfrcsap",
+    "tdv_has_secondary": "has_secondary",
 }
 _EB_SCALAR_FIELDS = (
     "di_dt",
@@ -116,45 +116,45 @@ def is_eclipsing_binary_otype(otype: Optional[str]) -> bool:
     return bool(otype) and _EB_OTYPE.search(str(otype)) is not None
 
 
-class PrecessionMixin:
+class TdvMixin:
     """Per-sector transit-shape fits and the b(t) trend test."""
 
     flat_lc: Any
     tls_results: Any
     verbose: bool
 
-    precession_search: bool = False
-    precession_mode: str = "auto"
-    precession_result: Optional[AnyPrecessionResult] = None
-    precession_a_rs_prior: Optional[tuple] = None
+    tdv_search: bool = False
+    tdv_mode: str = "auto"
+    tdv_result: Optional[AnyTdvResult] = None
+    tdv_a_rs_prior: Optional[tuple] = None
     _sector_spans: tuple = ()
-    _precession_ephem: Optional[tuple] = None
+    _tdv_ephem: Optional[tuple] = None
 
-    def run_precession_search(self) -> Optional[AnyPrecessionResult]:
+    def run_tdv_search(self) -> Optional[AnyTdvResult]:
         """Fit each sector's transit (or eclipse) shape and test for a secular drift.
 
-        Needs ``--precession-search`` and a multi-sector light curve. Uses the
+        Needs ``--tdv-search`` and a multi-sector light curve. Uses the
         custom ephemeris when given, else a periodic TLS signal. The EB branch
         needs the binary period with ``T0`` at the primary eclipse.
         """
-        if not getattr(self, "precession_search", False):
+        if not getattr(self, "tdv_search", False):
             return None
-        mode = self.resolve_precession_mode()
-        result_type = EBPrecessionResult if mode == "eb" else PrecessionResult
+        mode = self.resolve_tdv_mode()
+        result_type = EBTdvResult if mode == "eb" else TdvResult
         spans = tuple(getattr(self, "_sector_spans", ()) or ())
         if len(spans) < MIN_SECTORS:
             logger.warning(
-                "Precession search needs >= 2 stitched sectors "
+                "TDV search needs >= 2 stitched sectors "
                 "(use --sector all or a sector list); skipping."
             )
-            return self._finish_precession(result_type((), None, reason="single sector"))
-        ephem = self._precession_ephemeris()
+            return self._finish_tdv(result_type((), None, reason="single sector"))
+        ephem = self._tdv_ephemeris()
         if ephem is None:
             if self.verbose:
-                logger.info("Precession search: no periodic signal or custom ephemeris to fit.")
-            return self._finish_precession(result_type((), None, reason="no periodic signal"))
+                logger.info("TDV search: no periodic signal or custom ephemeris to fit.")
+            return self._finish_tdv(result_type((), None, reason="no periodic signal"))
         period, t0, duration = ephem
-        self._precession_ephem = ephem
+        self._tdv_ephem = ephem
         lc = self.flat_lc
         flux_err = None if lc.flux_err is None else np.asarray(lc.flux_err.value, dtype=float)
         data = (
@@ -167,9 +167,9 @@ class PrecessionMixin:
             duration,
         )
         if mode == "eb":
-            logger.info(f"Precession search: eclipsing-binary branch (P = {period:.6f} d)")
-            return self._finish_precession(search_eb_precession(*data))
-        self.precession_a_rs_prior = self._precession_a_rs_prior(period)
+            logger.info(f"TDV search: eclipsing-binary branch (P = {period:.6f} d)")
+            return self._finish_tdv(search_eb_tdv(*data))
+        self.tdv_a_rs_prior = self._tdv_a_rs_prior(period)
         offsets = {}
         if (
             getattr(self, "ttv_search", False)
@@ -180,11 +180,9 @@ class PrecessionMixin:
                 offset = transit.tc - (t0 + transit.epoch * period)
                 if np.isfinite(transit.tc_err) and transit.tc_err > 0 and abs(offset) < period / 4:
                     offsets[transit.epoch] = offset
-        result = search_precession(
-            *data, a_rs_prior=self.precession_a_rs_prior, timing_offsets=offsets
-        )
+        result = search_tdv(*data, a_rs_prior=self.tdv_a_rs_prior, timing_offsets=offsets)
         self._warn_if_transits_look_misplaced(result, bool(offsets))
-        return self._finish_precession(result)
+        return self._finish_tdv(result)
 
     def _warn_if_transits_look_misplaced(self, result, has_offsets: bool) -> None:
         """Suggest per-transit timing when sectors miss the linear ephemeris."""
@@ -193,21 +191,21 @@ class PrecessionMixin:
             return
         what = f"sector(s) {missed} excluded" if missed else "mid-times off the ephemeris"
         logger.warning(
-            f"Precession search: {what}. If the planet has transit timing variations, "
+            f"TDV search: {what}. If the planet has transit timing variations, "
             "rerun with --ttv-search on the same ephemeris."
         )
 
-    def resolve_precession_mode(self) -> str:
-        """``planet`` or ``eb`` from ``precession_mode`` (``auto`` asks SIMBAD)."""
-        mode = str(getattr(self, "precession_mode", "auto") or "auto").lower()
-        if mode not in PRECESSION_MODES:
-            raise ValueError(f"precession_mode must be one of {PRECESSION_MODES}, got {mode!r}")
+    def resolve_tdv_mode(self) -> str:
+        """``planet`` or ``eb`` from ``tdv_mode`` (``auto`` asks SIMBAD)."""
+        mode = str(getattr(self, "tdv_mode", "auto") or "auto").lower()
+        if mode not in TDV_MODES:
+            raise ValueError(f"tdv_mode must be one of {TDV_MODES}, got {mode!r}")
         if mode != "auto":
             return mode
         otype = getattr(self, "simbad_obj_type", None)
         return "eb" if is_eclipsing_binary_otype(otype) else "planet"
 
-    def _precession_ephemeris(self) -> Optional[tuple]:
+    def _tdv_ephemeris(self) -> Optional[tuple]:
         custom = self._custom_ephemeris() if hasattr(self, "_custom_ephemeris") else None
         if custom is not None:
             return tuple(float(v) for v in custom)
@@ -216,42 +214,42 @@ class PrecessionMixin:
         res = self.tls_results
         return float(res["period"]), float(res["T0"]), float(res["duration"])
 
-    def _precession_a_rs_prior(self, period: float) -> Optional[tuple]:
+    def _tdv_a_rs_prior(self, period: float) -> Optional[tuple]:
         """``(a/Rs, sigma)`` from the ExoFOP R*, M*, else None (a/Rs left free)."""
         if not hasattr(self, "_stellar_prior_kwargs"):
             return None
         try:
-            kw = self._stellar_prior_kwargs(purpose="the precession a/Rs prior")
+            kw = self._stellar_prior_kwargs(purpose="the TDV a/Rs prior")
         except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            logger.warning(f"Precession search: no stellar parameters ({exc}); a/Rs is free.")
+            logger.warning(f"TDV search: no stellar parameters ({exc}); a/Rs is free.")
             return None
         r, m = kw.get("R_star", np.nan), kw.get("M_star", np.nan)
         r_err = kw.get("R_star_max", np.nan) - r
         m_err = kw.get("M_star_max", np.nan) - m
         return a_rs_from_star(period, r, m, r_err, m_err)
 
-    def _finish_precession(self, result: AnyPrecessionResult) -> AnyPrecessionResult:
-        self.precession_result = result
+    def _finish_tdv(self, result: AnyTdvResult) -> AnyTdvResult:
+        self.tdv_result = result
         if self.tls_results is not None:
-            self._store_precession_results()
-        self._log_precession_results()
+            self._store_tdv_results()
+        self._log_tdv_results()
         return result
 
-    def _store_precession_results(self):
-        r = self.precession_result
-        is_eb = isinstance(r, EBPrecessionResult)
+    def _store_tdv_results(self):
+        r = self.tdv_result
+        is_eb = isinstance(r, EBTdvResult)
         values = {
-            "precession_search": True,
-            "precession_mode": "eb" if is_eb else "planet",
-            "precession_candidate": bool(r.is_candidate),
-            "precession_flags": ",".join(r.flags),
-            "precession_reason": r.reason,
+            "tdv_search": True,
+            "tdv_mode": "eb" if is_eb else "planet",
+            "tdv_candidate": bool(r.is_candidate),
+            "tdv_flags": ",".join(r.flags),
+            "tdv_reason": r.reason,
         }
         if is_eb:
             scalars, arrays = _EB_SCALAR_FIELDS, _EB_SECTOR_ARRAY_FIELDS
             for name in _EB_BINARY_FIELDS:
                 value = getattr(r.binary, name) if r.binary is not None else np.nan
-                values[f"precession_eb_{name}"] = float(value)
+                values[f"tdv_eb_{name}"] = float(value)
         else:
             scalars, arrays = _SCALAR_FIELDS, _SECTOR_ARRAY_FIELDS
             centers = [
@@ -260,22 +258,22 @@ class PrecessionMixin:
                 for epoch, offset in f.epoch_offsets
             ]
             for i, key in enumerate(("sector", "epoch", "offset")):
-                values[f"precession_timing_{key}"] = np.array([row[i] for row in centers])
-            values["precession_a_rs_prior"] = bool(self.precession_a_rs_prior is not None)
-            values["precession_excluded_sectors"] = ",".join(
+                values[f"tdv_timing_{key}"] = np.array([row[i] for row in centers])
+            values["tdv_a_rs_prior"] = bool(self.tdv_a_rs_prior is not None)
+            values["tdv_excluded_sectors"] = ",".join(
                 f"{f.sector}:{f.quality}" for f in r.sector_fits if f.quality
             )
         for name in scalars:
-            values[f"precession_{name}"] = float(getattr(r, name))
+            values[f"tdv_{name}"] = float(getattr(r, name))
         for key, attr in arrays.items():
             values[key] = np.array([getattr(f, attr) for f in r.sector_fits], dtype=float)
         for key, val in values.items():
             self.tls_results[key] = val
 
-    def _log_precession_results(self):
-        r = self.precession_result
-        msg = f"Precession search: {len(r.sector_fits)} sector(s) fitted"
-        if r.models is not None and isinstance(r, EBPrecessionResult):
+    def _log_tdv_results(self):
+        r = self.tdv_result
+        msg = f"TDV search: {len(r.sector_fits)} sector(s) fitted"
+        if r.models is not None and isinstance(r, EBTdvResult):
             msg += (
                 f" over {r.baseline_yr:.2f} yr, di/dt={r.di_dt:.3f}±{r.di_dt_err:.3f} deg/yr "
                 f"({r.significance:.1f} sigma, dBIC={r.delta_bic:.1f})"
@@ -292,17 +290,17 @@ class PrecessionMixin:
             msg += f" [flags: {', '.join(r.flags)}]"
         logger.info(msg)
 
-    def _save_precession_figure(self, fp) -> list:
-        """Save this run's precession figures and retire stale companions on overwrite."""
-        r = self.precession_result
-        path = Path(str(fp) + PRECESSION_FIGURE_SUFFIX)
-        folds_path = Path(str(fp) + PRECESSION_FOLDS_SUFFIX)
+    def _save_tdv_figure(self, fp) -> list:
+        """Save this run's TDV figures and retire stale companions on overwrite."""
+        r = self.tdv_result
+        path = Path(str(fp) + TDV_FIGURE_SUFFIX)
+        folds_path = Path(str(fp) + TDV_FOLDS_SUFFIX)
         if r is None or not r.sector_fits:
             if getattr(self, "overwrite", False):
                 path.unlink(missing_ok=True)
                 folds_path.unlink(missing_ok=True)
             return []
-        plot = plot_eb_precession if isinstance(r, EBPrecessionResult) else plot_precession
+        plot = plot_eb_tdv if isinstance(r, EBTdvResult) else plot_tdv
         fig = plot(r, getattr(self, "target_name", ""))
         fig.savefig(path, dpi=120, bbox_inches="tight")
         pl.close(fig)
@@ -311,9 +309,9 @@ class PrecessionMixin:
 
     def _save_sector_folds_figure(self, path: Path) -> list:
         """Write per-sector folds for a planet-branch candidate."""
-        r = self.precession_result
-        ephem = self._precession_ephem
-        if not isinstance(r, PrecessionResult) or not r.is_candidate or ephem is None:
+        r = self.tdv_result
+        ephem = self._tdv_ephem
+        if not isinstance(r, TdvResult) or not r.is_candidate or ephem is None:
             if getattr(self, "overwrite", False):
                 path.unlink(missing_ok=True)
             return []

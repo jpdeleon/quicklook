@@ -1,4 +1,4 @@
-"""Precession search (#63): sector extraction, per-sector fits, trend tests, flags.
+"""TDV search (#63): sector extraction, per-sector fits, trend tests, flags.
 
 Offline: synthetic pizzetti light curves in four sectors spread over a few years.
 """
@@ -7,17 +7,17 @@ import numpy as np
 import pytest
 
 
-from quicklook.precession import (
+from quicklook.tdv import (
     DAYS_PER_YEAR,
     SectorSpan,
     SectorTransitFit,
     a_rs_from_star,
-    assess_precession,
+    assess_tdv,
     correct_dilution,
     extract_sector_transits,
-    fit_precession_model,
+    fit_tdv_model,
     inclination_rate,
-    search_precession,
+    search_tdv,
     systematics_flags,
     transit_duration,
     transit_model,
@@ -82,7 +82,7 @@ def _stitched(db_dt, seed=0, starts=SECTOR_STARTS, rp=RP, crowdsap=None, b_ref=B
 
 def _search(db_dt, seed=0, a_rs_prior=None, **kwargs):
     time, flux, err, spans = _stitched(db_dt, seed=seed, **kwargs)
-    return search_precession(time, flux, err, spans, PERIOD, T0, _duration(), a_rs_prior=a_rs_prior)
+    return search_tdv(time, flux, err, spans, PERIOD, T0, _duration(), a_rs_prior=a_rs_prior)
 
 
 def _fit(sector, t_mid, b, b_err=0.01, t14=0.12, t14_err=0.001, **kwargs):
@@ -156,18 +156,18 @@ def test_transit_duration_shrinks_with_impact_parameter():
 # --- trend models ---------------------------------------------------------------
 
 
-def test_fit_precession_model_recovers_linear_slope():
+def test_fit_tdv_model_recovers_linear_slope():
     t = np.array([0.0, 1.0, 2.0, 3.0, 4.0]) * DAYS_PER_YEAR
     b = 0.6 + 0.02 * (t - t.mean()) / DAYS_PER_YEAR
-    models = fit_precession_model(t, b, np.full(5, 0.002))
+    models = fit_tdv_model(t, b, np.full(5, 0.002))
     assert models.linear.coeffs[1] == pytest.approx(0.02, abs=1e-9)
     assert models.delta_bic > 10
     assert models.quadratic is not None
 
 
-def test_fit_precession_model_prefers_static_for_constant_b():
+def test_fit_tdv_model_prefers_static_for_constant_b():
     t = np.array([0.0, 1.0, 2.0]) * DAYS_PER_YEAR
-    models = fit_precession_model(t, [0.5, 0.501, 0.499], [0.01, 0.01, 0.01])
+    models = fit_tdv_model(t, [0.5, 0.501, 0.499], [0.01, 0.01, 0.01])
     assert models.delta_bic < 0
     assert models.quadratic is None
     assert np.isnan(models.delta_bic_quadratic)
@@ -211,7 +211,7 @@ def _trend_fits(db_dt, years=(0, 1, 2, 3), **kwargs):
 
 
 def test_assess_flags_candidate_for_clean_trend():
-    result = assess_precession(_trend_fits(0.05), a_rs=A_RS)
+    result = assess_tdv(_trend_fits(0.05), a_rs=A_RS)
     assert result.is_candidate
     assert result.db_dt == pytest.approx(0.05)
     assert result.baseline_yr == pytest.approx(3.0)
@@ -221,7 +221,7 @@ def test_assess_flags_candidate_for_clean_trend():
 
 def test_assess_blocks_short_baseline():
     fits = _trend_fits(1.0, years=(0, 0.1, 0.2, 0.3))
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
     assert "short_baseline" in result.flags
     assert not result.is_candidate
 
@@ -231,13 +231,13 @@ def test_assess_blocks_when_t14_moves_with_b():
         _fit(k, yr * DAYS_PER_YEAR, 0.5 + 0.05 * yr, t14=0.12 + 0.005 * yr)
         for k, yr in enumerate((0, 1, 2, 3))
     ]
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
     assert "shape_sign_mismatch" in result.flags
     assert not result.is_candidate
 
 
 def test_assess_grazing_correlation_alone_does_not_block():
-    result = assess_precession(_trend_fits(0.05, corr_b_rp=0.99), a_rs=A_RS)
+    result = assess_tdv(_trend_fits(0.05, corr_b_rp=0.99), a_rs=A_RS)
     assert "grazing_degeneracy" in result.flags
     assert "rp_absorbs_b" not in result.flags
     assert result.is_candidate
@@ -255,7 +255,7 @@ def test_assess_blocks_when_rp_rs_trends_with_degenerate_b():
         )
         for k, yr in enumerate((0, 1, 2, 3))
     ]
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
     assert {"grazing_degeneracy", "depth_change", "rp_absorbs_b"} <= set(result.flags)
     assert not result.is_candidate
 
@@ -263,13 +263,13 @@ def test_assess_blocks_when_rp_rs_trends_with_degenerate_b():
 def test_assess_blocks_b_at_zero_bound():
     fits = _trend_fits(0.05)
     fits[0] = _fit(0, 0.0, 0.01, t14=_duration(0.01))
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
     assert "b_at_boundary" in result.flags
     assert not result.is_candidate
 
 
 def test_assess_needs_two_sectors():
-    result = assess_precession([_fit(1, 0.0, 0.5)])
+    result = assess_tdv([_fit(1, 0.0, 0.5)])
     assert result.models is None and not result.is_candidate
 
 
@@ -337,7 +337,7 @@ def test_search_records_crowding_and_flags_its_change():
 
 def test_search_with_one_sector_returns_reason():
     time, flux, err, spans = _stitched(0.0, starts=SECTOR_STARTS[:1])
-    result = search_precession(time, flux, err, spans, PERIOD, T0, _duration())
+    result = search_tdv(time, flux, err, spans, PERIOD, T0, _duration())
     assert result.models is None and "needs" in result.reason
 
 
@@ -364,7 +364,7 @@ def test_extract_keeps_minimum_window_when_duration_is_underestimated():
 
 def test_search_recovers_trend_with_underestimated_duration():
     time, flux, err, spans = _stitched(0.04)
-    result = search_precession(time, flux, err, spans, PERIOD, T0, 0.3 * _duration())
+    result = search_tdv(time, flux, err, spans, PERIOD, T0, 0.3 * _duration())
     assert abs(result.db_dt - 0.04) < 3 * result.db_dt_err
 
 
@@ -378,7 +378,7 @@ def test_partial_stellar_errors_respect_known_uncertainty(r_err, m_err, expected
 
 def test_search_skips_sectors_with_no_measurable_noise():
     time, flux, _, spans = _stitched(0)
-    result = search_precession(time, np.ones_like(flux), None, spans, PERIOD, T0, _duration())
+    result = search_tdv(time, np.ones_like(flux), None, spans, PERIOD, T0, _duration())
     assert not result.is_candidate
     assert not result.sector_fits
 
@@ -388,22 +388,22 @@ def test_shared_offset_uncertainty_cancels_in_two_sector_drift():
     # 0.01 errors add in quadrature, even with a much larger shared error.
     fits = _trend_fits(0.05, years=(0, 1))
     covariance = np.full((2, 2), 0.1**2) + np.eye(2) * 0.01**2
-    result = assess_precession(fits, b_covariance=covariance)
+    result = assess_tdv(fits, b_covariance=covariance)
     assert result.db_dt_err == pytest.approx(np.sqrt(2) * 0.01)
     assert result.is_candidate
 
 
 def test_joint_fit_retains_sensitivity_to_moderate_b_drift():
     data = _stitched(0.012, b_ref=0.55)
-    result = search_precession(*data, PERIOD, T0, _duration(0.55))
+    result = search_tdv(*data, PERIOD, T0, _duration(0.55))
     assert result.significance >= 3
 
 
 def test_plot_sector_folds_has_one_panel_per_sector_plus_overlay():
-    from quicklook.plot_precession import plot_sector_folds
+    from quicklook.plot_tdv import plot_sector_folds
 
     time, flux, err, spans = _stitched(0.04)
-    result = search_precession(time, flux, err, spans, PERIOD, T0, _duration())
+    result = search_tdv(time, flux, err, spans, PERIOD, T0, _duration())
     fig = plot_sector_folds(result, time, flux, err, spans, PERIOD, T0, _duration(), "t")
     visible = [ax for ax in fig.axes if ax.get_visible()]
     assert len(visible) == len(result.sector_fits) + 1
@@ -413,7 +413,7 @@ def test_plot_sector_folds_has_one_panel_per_sector_plus_overlay():
 def test_sector_fold_uses_fitted_baseline_without_out_of_transit_points():
     import matplotlib.pyplot as pl
 
-    from quicklook.plot_precession import plot_sector_folds
+    from quicklook.plot_tdv import plot_sector_folds
 
     time, flux, err, spans = _stitched(0.04)
     first = time <= spans[0].tmax
@@ -422,7 +422,7 @@ def test_sector_fold_uses_fitted_baseline_without_out_of_transit_points():
     flux[first] *= 1.1
     err[first] *= 1.1
     data = (time[keep], flux[keep], err[keep], spans, PERIOD, T0, 0.22)
-    result = search_precession(*data, a_rs_prior=(A_RS, 0.1))
+    result = search_tdv(*data, a_rs_prior=(A_RS, 0.1))
     assert result.is_candidate
     baseline = result.sector_fits[0].baseline
     assert baseline == pytest.approx(1.1, abs=0.001)
@@ -437,13 +437,13 @@ def _annotations(ax):
     return [t.get_text() for t in ax.texts if t.get_text().startswith("S")]
 
 
-def test_plot_precession_hides_sectors_with_uncertain_b():
+def test_plot_tdv_hides_sectors_with_uncertain_b():
     import matplotlib.pyplot as pl
 
-    from quicklook.plot_precession import plot_precession
+    from quicklook.plot_tdv import plot_tdv
 
     fits = [_fit(10 + k, 365.25 * k, 0.8, b_err=e) for k, e in enumerate((0.01, 1.5, 1.0))]
-    fig = plot_precession(assess_precession(fits))
+    fig = plot_tdv(assess_tdv(fits))
 
     for ax in fig.axes:
         assert _annotations(ax) == ["S10", "S12"]
@@ -452,13 +452,13 @@ def test_plot_precession_hides_sectors_with_uncertain_b():
     pl.close(fig)
 
 
-def test_plot_precession_with_every_b_uncertain_says_so():
+def test_plot_tdv_with_every_b_uncertain_says_so():
     import matplotlib.pyplot as pl
 
-    from quicklook.plot_precession import plot_precession
+    from quicklook.plot_tdv import plot_tdv
 
     fits = [_fit(10 + k, 365.25 * k, 0.8, b_err=2.0) for k in range(3)]
-    fig = plot_precession(assess_precession(fits))
+    fig = plot_tdv(assess_tdv(fits))
 
     assert not any(ax.containers for ax in fig.axes)
     assert any("S10, S11, S12" in t.get_text() for ax in fig.axes for t in ax.texts)
@@ -518,7 +518,7 @@ def test_extract_sector_transits_centres_windows_on_timing_offsets():
 
 
 def test_make_models_layout_for_fully_and_partly_timed_sectors():
-    from quicklook.precession import _make_models
+    from quicklook.tdv import _make_models
 
     time, flux, err, spans, true = _ttv_stitched()
     plain = extract_sector_transits(time, flux, err, spans, PERIOD, T0, _duration())
@@ -552,12 +552,12 @@ def test_make_models_layout_for_fully_and_partly_timed_sectors():
 
 def test_search_with_timed_transits_matches_the_fit_without_ttvs():
     prior = (A_RS, 0.1)
-    clean = search_precession(*_stitched(0.0), PERIOD, T0, _duration(), a_rs_prior=prior)
+    clean = search_tdv(*_stitched(0.0), PERIOD, T0, _duration(), a_rs_prior=prior)
     time, flux, err, spans, true = _ttv_stitched()
     rng = np.random.default_rng(1)
     seeds = {e: o + rng.normal(0, 0.003) for e, o in true.items()}
 
-    result = search_precession(
+    result = search_tdv(
         time, flux, err, spans, PERIOD, T0, _duration(), a_rs_prior=prior, timing_offsets=seeds
     )
 
@@ -577,11 +577,11 @@ def test_search_with_timed_transits_matches_the_fit_without_ttvs():
 def test_sector_fold_aligns_individually_timed_transits():
     import matplotlib.pyplot as pl
 
-    from quicklook.plot_precession import plot_sector_folds
+    from quicklook.plot_tdv import plot_sector_folds
 
     time, flux, err, spans, true = _ttv_stitched()
     data = (time, flux, err, spans, PERIOD, T0, _duration())
-    result = search_precession(*data, timing_offsets=true)
+    result = search_tdv(*data, timing_offsets=true)
 
     fig = plot_sector_folds(result, *data)
 

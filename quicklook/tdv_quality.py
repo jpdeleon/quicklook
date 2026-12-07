@@ -1,4 +1,4 @@
-"""Per-sector checks for the precession search.
+"""Per-sector checks for the TDV search.
 
 A sector whose transit is missing, or whose mid-time is stuck at its bound,
 carries no information about ``b``. A fit with ``b`` pinned at 0 does, but its

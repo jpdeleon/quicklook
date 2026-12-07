@@ -1,10 +1,16 @@
-"""Search for nodal precession as a drift in transit shape across TESS sectors (#63).
+"""Search for transit duration variations (TDVs) across TESS sectors (#63, #102).
 
-Nodal precession changes the sky-projected impact parameter ``b`` over years.
-The transit gets shorter and shallower as ``b`` grows and longer as it shrinks.
-With two or more sectors far enough apart, this shows up as a secular trend in
-per-sector ``b`` and ``T14`` (Watanabe et al. 2026, TOI-1355 b,
-arXiv:2608.17387; Zasche et al. 2023, V907 Sco, arXiv:2302.04613).
+A secular TDV shows up as a trend in per-sector ``b`` and ``T14``. The transit
+gets shorter and shallower as ``b`` grows and longer as it shrinks. Causes
+include the torque from the star's rotational oblateness, inclination changes
+from secular precession driven by other planets, and eccentricity changes from
+resonant interactions (Agol & Fabrycky 2018, arXiv:1706.09849). Examples are
+TOI-1355 b (Watanabe et al. 2026, arXiv:2608.17387) and V907 Sco (Zasche et al.
+2023, arXiv:2302.04613).
+
+The fit assumes a circular orbit with ``a/Rs`` shared across sectors, so any
+duration change is expressed as a change in ``b``. The ``di/dt`` it reports
+holds only when the cause is a change in inclination.
 
 Steps:
 
@@ -14,9 +20,9 @@ Steps:
    limb darkening, with ``Rp/Rs``, ``b``, a mid-time offset and a baseline free
    per sector. Errors come from the Jacobian covariance, scaled up by the reduced
    chi^2. Derived quantities (``T14``, depth) come from draws of that covariance.
-3. ``fit_precession_model`` fits static, linear and (with >= 4 sectors)
+3. ``fit_tdv_model`` fits static, linear and (with >= 4 sectors)
    quadratic ``b(t)`` and compares them by BIC.
-4. ``assess_precession`` applies the candidate test and the systematics flags.
+4. ``assess_tdv`` applies the candidate test and the systematics flags.
 
 Geometry (circular orbit): ``b = (a/Rs) cos i``, so
 ``db/dt = -(a/Rs) sin(i) di/dt`` and ``di/dt = -(db/dt) / ((a/Rs) sin i)``.
@@ -24,7 +30,7 @@ Only ``|b|`` is measurable, so a trend through ``b = 0`` looks like a V.
 
 This module is the planet branch. The eclipsing-binary branch (per-sector
 inner-orbit inclination, triple-star precession period) is in
-``quicklook.precession_eb`` and reuses the data, trend and flag helpers here.
+``quicklook.tdv_eb`` and reuses the data, trend and flag helpers here.
 """
 
 from __future__ import annotations
@@ -37,7 +43,7 @@ from loguru import logger
 from scipy.linalg import solve_triangular
 from scipy.optimize import least_squares
 
-from quicklook.precession_quality import (
+from quicklook.tdv_quality import (
     MIN_B_ERR,
     corrupted_windows,
     detection_delta_chi2,
@@ -141,7 +147,7 @@ class TrendFit:
 
 
 @dataclass(frozen=True)
-class PrecessionModels:
+class TdvModels:
     t_ref: float  # days (same time system as the light curve)
     static: TrendFit
     linear: TrendFit
@@ -151,9 +157,9 @@ class PrecessionModels:
 
 
 @dataclass(frozen=True)
-class PrecessionResult:
+class TdvResult:
     sector_fits: tuple
-    models: Optional[PrecessionModels]
+    models: Optional[TdvModels]
     a_rs: float = np.nan
     a_rs_err: float = np.nan
     db_dt: float = np.nan  # per year
@@ -322,7 +328,7 @@ def _drop_corrupted_windows(sectors, period, t0, duration, offsets) -> tuple:
             continue
         epochs = [epoch for _, epoch in dropped]
         logger.warning(
-            f"Precession search: sector {sector.span.sector}: dropped {len(epochs)} transit "
+            f"TDV search: sector {sector.span.sector}: dropped {len(epochs)} transit "
             "window(s) with a baseline excursion deeper than any transit."
         )
         keep = ~np.logical_or.reduce([sel for sel, _ in dropped])
@@ -365,8 +371,7 @@ def import_pizzetti():
         if exc.name != "pizzetti":
             raise
         raise ImportError(
-            "Precession fitting requires pizzetti. "
-            "Install it with pip install 'quicklook-package[precession]'."
+            "TDV fitting requires pizzetti. Install it with pip install 'quicklook-package[tdv]'."
         ) from exc
     return pizzetti
 
@@ -736,7 +741,7 @@ def fit_trend(t_yr, y, yerr, degree: int) -> TrendFit:
     )
 
 
-def fit_precession_model(t_mid, b, b_err, t_ref: Optional[float] = None) -> PrecessionModels:
+def fit_tdv_model(t_mid, b, b_err, t_ref: Optional[float] = None) -> TdvModels:
     """Static, linear and (>= 4 points) quadratic fits of ``b`` against time."""
     t_mid = np.asarray(t_mid, dtype=float)
     t_ref = float(np.mean(t_mid)) if t_ref is None else float(t_ref)
@@ -744,7 +749,7 @@ def fit_precession_model(t_mid, b, b_err, t_ref: Optional[float] = None) -> Prec
     static = fit_trend(t_yr, b, b_err, 0)
     linear = fit_trend(t_yr, b, b_err, 1)
     quadratic = fit_trend(t_yr, b, b_err, 2) if t_mid.size >= 4 else None
-    return PrecessionModels(
+    return TdvModels(
         t_ref=t_ref,
         static=static,
         linear=linear,
@@ -841,13 +846,13 @@ def _mark_degenerate(fit: SectorTransitFit) -> SectorTransitFit:
     return replace(fit, quality="b_unconstrained")
 
 
-def assess_precession(
+def assess_tdv(
     fits: Sequence[SectorTransitFit],
     a_rs: float = np.nan,
     a_rs_err: float = np.nan,
     min_baseline_yr: float = MIN_BASELINE_YR,
     b_covariance: Optional[np.ndarray] = None,
-) -> PrecessionResult:
+) -> TdvResult:
     """Trend fits, flags and the candidate decision for per-sector fits.
 
     A candidate needs ``|db/dt| >= 3 sigma``, ``BIC(static) - BIC(linear) >= 2``,
@@ -867,17 +872,17 @@ def assess_precession(
     if len(fits) < MIN_SECTORS:
         reason = f"needs >= {MIN_SECTORS} usable sectors with transits"
         reason += f"; excluded: {excluded}" if excluded else ""
-        return PrecessionResult(flags=tuple(flags), reason=reason, **early)
+        return TdvResult(flags=tuple(flags), reason=reason, **early)
     t_mid = np.array([f.t_mid for f in fits])
     b = np.array([f.b for f in fits])
     uncertainty = np.array([f.b_err for f in fits])
     if b_covariance is not None:
         uncertainty = b_covariance[np.ix_(order, order)][np.ix_(used, used)]
     try:
-        models = fit_precession_model(t_mid, b, uncertainty)
+        models = fit_tdv_model(t_mid, b, uncertainty)
     except np.linalg.LinAlgError:
         flags.append("diagonal_errors")  # b covariance not positive definite
-        models = fit_precession_model(t_mid, b, np.array([f.b_err for f in fits]))
+        models = fit_tdv_model(t_mid, b, np.array([f.b_err for f in fits]))
     db_dt, db_dt_err = models.linear.coeffs[1], models.linear.errors[1]
     significance = abs(db_dt) / db_dt_err if db_dt_err > 0 else np.nan
     dt14_dt, dt14_dt_err = _slope(fits, "t14", models.t_ref)
@@ -912,7 +917,7 @@ def assess_precession(
         reason += f"; excluded: {excluded}"
     last = fits[-1]
     b_last = models.linear.coeffs[0] + db_dt * (last.t_mid - models.t_ref) / DAYS_PER_YEAR
-    return PrecessionResult(
+    return TdvResult(
         sector_fits=every,
         models=models,
         a_rs=a_rs,
@@ -934,7 +939,7 @@ def assess_precession(
     )
 
 
-def search_precession(
+def search_tdv(
     time,
     flux,
     flux_err,
@@ -947,7 +952,7 @@ def search_precession(
     a_rs_prior: Optional[tuple] = None,
     seed: int = 0,
     timing_offsets=None,
-) -> PrecessionResult:
+) -> TdvResult:
     """Top-level search on a stitched, flattened light curve with sector spans.
 
     Pass ``a_rs_prior`` (from ``a_rs_from_star``) when the stellar density is
@@ -958,7 +963,7 @@ def search_precession(
         time, flux, flux_err, spans, period, t0, duration, timing_offsets=timing_offsets
     )
     if len(sectors) < MIN_SECTORS:
-        return PrecessionResult(
+        return TdvResult(
             sector_fits=(),
             models=None,
             reason=f"{len(sectors)} sector(s) cover a transit; needs >= {MIN_SECTORS}",
@@ -972,6 +977,6 @@ def search_precession(
         a_rs_prior=a_rs_prior,
         seed=seed,
     )
-    return assess_precession(
+    return assess_tdv(
         fits, a_rs, a_rs_err, min_baseline_yr=min_baseline_yr, b_covariance=b_covariance
     )

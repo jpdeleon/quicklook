@@ -63,6 +63,8 @@ dev = [
     #"flake8>=6.0"       # legacy linting
 ]
 
+tdv = ["pizzetti>=0.6.6"]
+# Deprecated alias of the tdv extra (renamed in #102).
 precession = ["pizzetti>=0.6.6"]
 
 gui = ["flask", "flask-sock", "pytest-flask"]

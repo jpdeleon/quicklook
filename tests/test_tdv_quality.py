@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from test_precession import (
+from test_tdv import (
     A_RS,
     DAYS_PER_YEAR,
     PERIOD,
@@ -18,13 +18,13 @@ from test_precession import (
     _trend_fits,
 )
 
-from quicklook import precession
-from quicklook.precession_quality import corrupted_windows
-from quicklook.precession import (
+from quicklook import tdv
+from quicklook.tdv_quality import corrupted_windows
+from quicklook.tdv import (
     SectorSpan,
-    assess_precession,
+    assess_tdv,
     extract_sector_transits,
-    search_precession,
+    search_tdv,
 )
 
 pytest.importorskip("pizzetti")
@@ -44,7 +44,7 @@ def _data(b_values, noise_seed=0):
 
 
 def _search(time, flux, err, **kwargs):
-    return search_precession(
+    return search_tdv(
         time, flux, err, _spans(), PERIOD, T0, _duration(), a_rs_prior=(A_RS, 0.1), **kwargs
     )
 
@@ -54,7 +54,7 @@ def test_one_degenerate_error_neither_cancels_nor_dominates_the_trend(bad_error)
     fits = _trend_fits(0.05, years=(0, 1, 2, 3, 4))
     fits[2] = replace(fits[2], b=1.35, b_err=bad_error)
 
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
 
     assert result.db_dt == pytest.approx(0.05)
     assert result.db_dt_err > 1e-6
@@ -66,7 +66,7 @@ def test_marked_sectors_are_left_out_and_named_when_too_few_remain():
     fits = _trend_fits(0.05, years=(0, 1, 2))
     fits = [replace(fits[0], quality="no_transit"), replace(fits[1], quality="no_transit"), fits[2]]
 
-    result = assess_precession(fits, a_rs=A_RS, a_rs_err=0.2)
+    result = assess_tdv(fits, a_rs=A_RS, a_rs_err=0.2)
 
     assert result.models is None
     assert (result.a_rs, result.a_rs_err) == (A_RS, 0.2)
@@ -80,7 +80,7 @@ def test_excluding_most_sectors_blocks_a_candidate():
         replace(f, quality="no_transit") if k in (1, 2, 4, 5) else f for k, f in enumerate(fits)
     ]
 
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
 
     assert "most_sectors_excluded" in result.flags
     assert not result.is_candidate
@@ -110,27 +110,25 @@ def test_b_pinned_at_zero_gets_a_finite_error_from_the_likelihood():
 
 def test_block_jacobian_matches_dense_finite_differences():
     time, flux, err = _data([0.8, 0.8, 0.8, 0.8])
-    sectors = precession.extract_sector_transits(time, flux, err, _spans(), PERIOD, T0, _duration())
-    models = precession._make_models(
-        sectors, PERIOD, T0, (0.35, 0.25), precession.import_pizzetti()
-    )
-    theta, _, _ = precession._initial_guess(sectors, PERIOD, T0, _duration(), 0.5)
+    sectors = tdv.extract_sector_transits(time, flux, err, _spans(), PERIOD, T0, _duration())
+    models = tdv._make_models(sectors, PERIOD, T0, (0.35, 0.25), tdv.import_pizzetti())
+    theta, _, _ = tdv._initial_guess(sectors, PERIOD, T0, _duration(), 0.5)
     prior = (A_RS, 1.0)
-    base = precession._residuals(theta, models, T0, prior)
+    base = tdv._residuals(theta, models, T0, prior)
     dense = np.empty((base.size, theta.size))
     for j in range(theta.size):
         step = np.sqrt(np.finfo(float).eps) * max(1.0, abs(theta[j]))
         moved = theta.copy()
         moved[j] += step
-        dense[:, j] = (precession._residuals(moved, models, T0, prior) - base) / step
+        dense[:, j] = (tdv._residuals(moved, models, T0, prior) - base) / step
 
-    fast = precession._jacobian(theta, models, T0, prior)
+    fast = tdv._jacobian(theta, models, T0, prior)
 
     np.testing.assert_allclose(fast, dense, rtol=1e-4, atol=1e-3)
 
 
 def test_clean_data_keeps_every_sector():
-    result = search_precession(*_stitched(0.05), PERIOD, T0, _duration())
+    result = search_tdv(*_stitched(0.05), PERIOD, T0, _duration())
 
     assert all(f.quality == "" for f in result.sector_fits)
     assert "excluded_sectors" not in result.flags
@@ -142,10 +140,10 @@ def test_low_impact_parameter_is_flagged_but_does_not_block(b, flagged):
     fits = _trend_fits(0.005, years=(0, 1, 2, 3))
     fits = [replace(f, b=b + 0.005 * k) for k, f in enumerate(fits)]
 
-    result = assess_precession(fits, a_rs=A_RS)
+    result = assess_tdv(fits, a_rs=A_RS)
 
     assert ("low_b" in result.flags) is flagged
-    assert "low_b" not in precession.BLOCKING_FLAGS
+    assert "low_b" not in tdv.BLOCKING_FLAGS
 
 
 def _with_excursion(drop, side=(0.0, 0.4)):

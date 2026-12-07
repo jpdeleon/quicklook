@@ -38,9 +38,9 @@ pip install -U "quicklook-package[notebooks]"
 The example notebooks ([basics](https://github.com/jpdeleon/quicklook/blob/main/notebook/examples.ipynb),
 [single-transit](https://github.com/jpdeleon/quicklook/blob/main/notebook/single_transit_search.ipynb),
 [TTV](https://github.com/jpdeleon/quicklook/blob/main/notebook/ttv_search.ipynb),
-[precession](https://github.com/jpdeleon/quicklook/blob/main/notebook/precession_search.ipynb))
-each start with an install cell for Google Colab; add the `precession` extra
-(`"quicklook-package[notebooks,precession]"`) to run the precession notebook locally.
+[TDV](https://github.com/jpdeleon/quicklook/blob/main/notebook/tdv_search.ipynb))
+each start with an install cell for Google Colab; add the `tdv` extra
+(`"quicklook-package[notebooks,tdv]"`) to run the TDV notebook locally.
 
 ## Development install
 
@@ -80,4 +80,4 @@ QuickLook depends on these core packages (installed automatically):
 | [reproject](https://reproject.readthedocs.io/) | Archival image reprojection |
 | [loguru](https://loguru.readthedocs.io/) | Logging |
 
-The `precession` extra uses [Pizzetti](https://github.com/hippke/pizzetti) for planetary transit and stellar eclipse models.
+The `tdv` extra (formerly `precession`, still accepted) uses [Pizzetti](https://github.com/hippke/pizzetti) for planetary transit and stellar eclipse models.

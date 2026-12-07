@@ -136,7 +136,7 @@ def test_run_with_save_skips_headless_check(monkeypatch, extra, flatten_method):
 @pytest.mark.parametrize(
     "extra",
     [
-        ["--precession-search"],
+        ["--tdv-search"],
         ["--window-length", "0.5"],
         ["--sigma-clip-flat", "5", "5"],
         ["--gp-kernel", "matern"],

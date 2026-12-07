@@ -1,4 +1,4 @@
-"""Eclipsing-binary branch of the precession search (#63).
+"""Eclipsing-binary branch of the TDV search (#63).
 
 In a hierarchical triple the third star makes the inner binary's orbital plane
 precess, so the inner inclination ``i`` drifts by up to degrees per year and
@@ -51,7 +51,7 @@ from typing import Optional, Sequence
 import numpy as np
 from scipy.optimize import least_squares
 
-from quicklook.precession import (
+from quicklook.tdv import (
     DAYS_PER_YEAR,
     DEFAULT_LIMB_DARKENING,
     DELTA_BIC_MIN,
@@ -61,14 +61,14 @@ from quicklook.precession import (
     N_DRAWS,
     SIGNIFICANCE_MIN,
     T0_OFFSET_SIGMA,
-    PrecessionModels,
+    TdvModels,
     SectorData,
     SectorSpan,
     _phase,
     covariance,
     data_flags,
     extract_sector_transits,
-    fit_precession_model,
+    fit_tdv_model,
     fit_trend,
     import_pizzetti,
     spread,
@@ -141,9 +141,9 @@ class BinaryParams:
 
 
 @dataclass(frozen=True)
-class EBPrecessionResult:
+class EBTdvResult:
     sector_fits: tuple
-    models: Optional[PrecessionModels]
+    models: Optional[TdvModels]
     binary: Optional[BinaryParams] = None
     di_dt: float = np.nan  # deg per year
     di_dt_err: float = np.nan
@@ -517,12 +517,12 @@ def eb_flags(fits, binary: Optional[BinaryParams]) -> tuple:
     return tuple(flags)
 
 
-def assess_eb_precession(
+def assess_eb_tdv(
     fits: Sequence[EclipseSectorFit],
     binary: Optional[BinaryParams] = None,
     inc_covariance: Optional[np.ndarray] = None,
     min_baseline_yr: float = MIN_BASELINE_YR,
-) -> EBPrecessionResult:
+) -> EBTdvResult:
     """Trend fits, flags and the candidate decision for per-sector inclinations.
 
     A candidate needs ``|di/dt| >= 3 sigma``, ``BIC(static) - BIC(linear) >= 2``
@@ -533,19 +533,19 @@ def assess_eb_precession(
     order = np.argsort([f.t_mid for f in fits])
     fits = tuple(fits[i] for i in order)
     if len(fits) < MIN_SECTORS:
-        return EBPrecessionResult(
+        return EBTdvResult(
             fits, None, binary, reason=f"needs >= {MIN_SECTORS} sectors with eclipses"
         )
     t_mid = np.array([f.t_mid for f in fits])
     inc = np.array([f.inc for f in fits])
     inc_err = np.array([f.inc_err for f in fits])
     if not np.all(np.isfinite(inc_err) & (inc_err > 0)):
-        return EBPrecessionResult(fits, None, binary, reason="unusable inclination uncertainties")
+        return EBTdvResult(fits, None, binary, reason="unusable inclination uncertainties")
     uncertainty = inc_err if inc_covariance is None else inc_covariance[np.ix_(order, order)]
     try:
-        models = fit_precession_model(t_mid, inc, uncertainty)
+        models = fit_tdv_model(t_mid, inc, uncertainty)
     except np.linalg.LinAlgError:
-        return EBPrecessionResult(fits, None, binary, reason="unusable inclination covariance")
+        return EBTdvResult(fits, None, binary, reason="unusable inclination covariance")
     di_dt, di_dt_err = models.linear.coeffs[1], models.linear.errors[1]
     significance = abs(di_dt) / di_dt_err if di_dt_err > 0 else np.nan
     ddepth_dt, ddepth_dt_err = _depth_slope(fits, models.t_ref)
@@ -576,7 +576,7 @@ def assess_eb_precession(
 
     r1 = _radii(binary.r_sum, binary.k)[0] if binary is not None else np.nan
     db_scale = np.sin(np.radians(mean_inc)) / r1 * np.radians(1.0)  # db per degree of i
-    return EBPrecessionResult(
+    return EBTdvResult(
         sector_fits=fits,
         models=models,
         binary=binary,
@@ -596,7 +596,7 @@ def assess_eb_precession(
     )
 
 
-def search_eb_precession(
+def search_eb_tdv(
     time,
     flux,
     flux_err,
@@ -608,7 +608,7 @@ def search_eb_precession(
     third_light: float = 0.0,
     min_baseline_yr: float = MIN_BASELINE_YR,
     seed: int = 0,
-) -> EBPrecessionResult:
+) -> EBTdvResult:
     """Top-level EB search on a stitched, flattened light curve with sector spans.
 
     ``period`` must be the binary period with ``t0`` at the deeper (primary)
@@ -616,7 +616,7 @@ def search_eb_precession(
     """
     windows = extract_sector_eclipses(time, flux, flux_err, spans, period, t0, duration)
     if len(windows) < MIN_SECTORS:
-        return EBPrecessionResult(
+        return EBTdvResult(
             (),
             None,
             reason=f"{len(windows)} sector(s) cover an eclipse; needs >= {MIN_SECTORS}",
@@ -625,5 +625,5 @@ def search_eb_precession(
         windows, period, t0, duration, limb_darkening, third_light, seed
     )
     if binary is None:
-        return EBPrecessionResult((), None, reason="joint eclipse fit did not converge")
-    return assess_eb_precession(fits, binary, inc_cov, min_baseline_yr)
+        return EBTdvResult((), None, reason="joint eclipse fit did not converge")
+    return assess_eb_tdv(fits, binary, inc_cov, min_baseline_yr)

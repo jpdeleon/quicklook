@@ -1,4 +1,4 @@
-"""Figures for the precession search: per-sector shape parameters against time.
+"""Figures for the TDV search: per-sector shape parameters against time.
 
 Planet branch: b, T14, (Rp/Rs)^2. EB branch: inclination, T14, eclipse depth.
 ``plot_sector_folds`` shows each sector's phase-folded transit (planet branch).
@@ -9,18 +9,18 @@ from __future__ import annotations
 import matplotlib.pyplot as pl
 import numpy as np
 
-from quicklook.precession import (
+from quicklook.tdv import (
     DAYS_PER_YEAR,
     DEFAULT_LIMB_DARKENING,
     HALF_WINDOW_DURATIONS,
     MIN_HALF_WINDOW,
-    PrecessionResult,
+    TdvResult,
     _light_curve,
     extract_sector_transits,
     import_pizzetti,
     transit_model,
 )
-from quicklook.precession_eb import EBPrecessionResult
+from quicklook.tdv_eb import EBTdvResult
 
 MINUTES_PER_DAY = 1440.0
 MAX_PLOTTED_B_ERR = 1.0  # sectors with a larger b uncertainty are not drawn
@@ -42,7 +42,7 @@ def _draw_models(ax, result, t_yr):
         ax.plot(grid, curve, ls=ls, color=color, label=f"{name} (BIC={trend.bic:.1f})")
 
 
-def plot_precession(result: PrecessionResult, title: str = "") -> pl.Figure:
+def plot_tdv(result: TdvResult, title: str = "") -> pl.Figure:
     """Three stacked panels; the b panel carries the static/linear/quadratic fits.
 
     Sectors with ``b_err > MAX_PLOTTED_B_ERR`` are left out of every panel (and
@@ -64,7 +64,7 @@ def plot_precession(result: PrecessionResult, title: str = "") -> pl.Figure:
     return _plot_panels(result, panels, f"{title}  {headline}", shown, hidden)
 
 
-def plot_eb_precession(result: EBPrecessionResult, title: str = "") -> pl.Figure:
+def plot_eb_tdv(result: EBTdvResult, title: str = "") -> pl.Figure:
     """Inclination (with the trend fits), primary-eclipse T14 and depth per sector."""
     panels = (
         ("inc", "inc_err", 1.0, "inclination i [deg]"),
@@ -156,7 +156,7 @@ def _fold_model(fit, a_rs, period, t0_eff, half, ld):
 
 
 def plot_sector_folds(
-    result: PrecessionResult,
+    result: TdvResult,
     time,
     flux,
     flux_err,

@@ -1,4 +1,4 @@
-"""Eclipsing-binary precession branch (#63): triple-star geometry, eclipse fits, verdict.
+"""Eclipsing-binary TDV branch (#63): triple-star geometry, eclipse fits, verdict.
 
 Offline: synthetic detached-EB light curves (two limb-darkened spheres, built
 here directly with pizzetti) in four sectors one year apart.
@@ -7,17 +7,17 @@ here directly with pizzetti) in four sectors one year apart.
 import numpy as np
 import pytest
 
-from quicklook.precession import DAYS_PER_YEAR, SectorSpan
-from quicklook.precession_eb import (
+from quicklook.tdv import DAYS_PER_YEAR, SectorSpan
+from quicklook.tdv_eb import (
     BinaryParams,
     EclipseSectorFit,
-    assess_eb_precession,
+    assess_eb_tdv,
     empirical_depth,
     extract_sector_eclipses,
     max_inclination_rate,
     max_nodal_period,
     nodal_precession_period,
-    search_eb_precession,
+    search_eb_tdv,
 )
 
 pizzetti = pytest.importorskip("pizzetti")
@@ -70,7 +70,7 @@ def _stitched(di_dt, seed=0, starts=SECTOR_STARTS, crowdsap=None, sb=SB, inc_ref
 
 def _search(di_dt, seed=0, **kwargs):
     time, flux, err, spans = _stitched(di_dt, seed=seed, **kwargs)
-    return search_eb_precession(time, flux, err, spans, PERIOD, T0, _duration())
+    return search_eb_tdv(time, flux, err, spans, PERIOD, T0, _duration())
 
 
 def _fit(sector, t_mid, inc, inc_err=0.02, depth_data=0.05, depth_data_err=5e-4, **kwargs):
@@ -152,7 +152,7 @@ def test_nodal_period_is_infinite_at_ninety_degrees():
     assert np.isinf(nodal_precession_period(3.0, 100.0, 1.0, 1.0, 1.0, 90.0))
 
 
-def test_v907_sco_rate_is_within_its_precession_bound():
+def test_v907_sco_rate_is_within_its_tdv_bound():
     # Table 2: i = 73.37 (S13, HJD 58675) -> 76.59 (S39, HJD ~59375): ~1.7 deg/yr.
     rate = (76.59 - 73.37) / ((59375 - 58675) / DAYS_PER_YEAR)
     bound = max_inclination_rate(63.5, 26.2, 75.0)
@@ -191,7 +191,7 @@ def test_empirical_depth_measures_primary_eclipse():
 
 
 def test_assess_candidate_for_clean_inclination_trend():
-    result = assess_eb_precession(_trend_fits(), BINARY)
+    result = assess_eb_tdv(_trend_fits(), BINARY)
     assert result.is_candidate, result.reason
     assert result.di_dt == pytest.approx(1.0, rel=1e-6)
     # b = cos(i)/R1 shrinks as i grows toward 90 deg.
@@ -200,7 +200,7 @@ def test_assess_candidate_for_clean_inclination_trend():
 
 
 def test_assess_blocks_depth_trend_opposite_to_inclination():
-    result = assess_eb_precession(_trend_fits(depth_rate=-0.004), BINARY)
+    result = assess_eb_tdv(_trend_fits(depth_rate=-0.004), BINARY)
     assert "depth_sign_mismatch" in result.flags
     assert not result.is_candidate
 
@@ -208,7 +208,7 @@ def test_assess_blocks_depth_trend_opposite_to_inclination():
 def test_assess_blocks_inclination_at_ninety_degrees():
     fits = _trend_fits()
     fits[-1] = _fit(23, 3 * DAYS_PER_YEAR, 89.95, depth_data=0.056)
-    result = assess_eb_precession(fits, BINARY)
+    result = assess_eb_tdv(fits, BINARY)
     assert "i_at_boundary" in result.flags
     assert not result.is_candidate
 
@@ -219,25 +219,25 @@ def test_assess_blocks_when_crowding_spread_explains_depth_change():
         _fit(f.sector, f.t_mid, f.inc, depth_data=f.depth_data, crowdsap=c)
         for f, c in zip(_trend_fits(depth_rate=0.001), crowds)
     ]
-    result = assess_eb_precession(fits, BINARY)
+    result = assess_eb_tdv(fits, BINARY)
     assert {"contamination_varies", "dilution_mimics_depth"} <= set(result.flags)
     assert not result.is_candidate
 
 
 def test_assess_blocks_short_baseline_and_flags_missing_secondary():
     fits = _trend_fits(rate=5.0, years=(0, 0.2, 0.4), has_secondary=False)
-    result = assess_eb_precession(fits, BINARY)
+    result = assess_eb_tdv(fits, BINARY)
     assert {"short_baseline", "no_secondary"} <= set(result.flags)
     assert not result.is_candidate
 
 
 def test_assess_flags_eccentric_secondary_offset():
     binary = BinaryParams(**{**BINARY.__dict__, "dt_sec": 0.01, "dt_sec_err": 1e-3})
-    assert "eccentric" in assess_eb_precession(_trend_fits(), binary).flags
+    assert "eccentric" in assess_eb_tdv(_trend_fits(), binary).flags
 
 
 def test_assess_needs_two_sectors():
-    result = assess_eb_precession(_trend_fits(years=(0,)), BINARY)
+    result = assess_eb_tdv(_trend_fits(years=(0,)), BINARY)
     assert result.models is None and not result.is_candidate
 
 
@@ -279,7 +279,7 @@ def test_search_without_secondary_light_flags_nothing_spurious():
 
 def test_search_with_one_sector_returns_reason():
     time, flux, err, spans = _stitched(0.0, starts=SECTOR_STARTS[:1])
-    result = search_eb_precession(time, flux, err, spans, PERIOD, T0, _duration())
+    result = search_eb_tdv(time, flux, err, spans, PERIOD, T0, _duration())
     assert result.models is None
     assert "needs >= 2" in result.reason
 
@@ -287,7 +287,7 @@ def test_search_with_one_sector_returns_reason():
 def test_search_rejects_bad_third_light():
     time, flux, err, spans = _stitched(0.0)
     with pytest.raises(ValueError):
-        search_eb_precession(time, flux, err, spans, PERIOD, T0, _duration(), third_light=1.0)
+        search_eb_tdv(time, flux, err, spans, PERIOD, T0, _duration(), third_light=1.0)
 
 
 def test_unconverged_eclipse_fits_do_not_produce_verdict(monkeypatch):
@@ -295,7 +295,7 @@ def test_unconverged_eclipse_fits_do_not_produce_verdict(monkeypatch):
 
     from scipy.optimize import least_squares
 
-    monkeypatch.setattr("quicklook.precession_eb.least_squares", partial(least_squares, max_nfev=1))
+    monkeypatch.setattr("quicklook.tdv_eb.least_squares", partial(least_squares, max_nfev=1))
     result = _search(1.0)
     assert not result.is_candidate
     assert result.models is None and result.binary is None
@@ -305,7 +305,7 @@ def test_unconverged_eclipse_fits_do_not_produce_verdict(monkeypatch):
 def test_primary_only_fit_leaves_secondary_timing_unavailable():
     time, flux, err, spans = _stitched(1.0)
     primary_half = np.abs((time - T0 + PERIOD / 2) % PERIOD - PERIOD / 2) < PERIOD / 4
-    result = search_eb_precession(
+    result = search_eb_tdv(
         time[primary_half], flux[primary_half], err[primary_half], spans, PERIOD, T0, _duration()
     )
     assert "no_secondary" in result.flags
@@ -317,6 +317,6 @@ def test_opposite_crowding_trend_keeps_candidate():
     from dataclasses import replace
 
     fits = [replace(f, crowdsap=c) for f, c in zip(_trend_fits(), (0.98, 0.94, 0.89, 0.84))]
-    result = assess_eb_precession(fits, BINARY)
+    result = assess_eb_tdv(fits, BINARY)
     assert "contamination_varies" in result.flags
     assert result.is_candidate
