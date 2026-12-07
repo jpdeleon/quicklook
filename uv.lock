@@ -4427,6 +4427,9 @@ notebooks = [
 precession = [
     { name = "pizzetti" },
 ]
+tdv = [
+    { name = "pizzetti" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -4446,6 +4449,7 @@ requires-dist = [
     { name = "nbconvert", marker = "extra == 'notebooks'" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pizzetti", marker = "extra == 'precession'", specifier = ">=0.6.6" },
+    { name = "pizzetti", marker = "extra == 'tdv'", specifier = ">=0.6.6" },
     { name = "pre-commit", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-benchmark", marker = "extra == 'dev'" },
@@ -4461,7 +4465,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "wotan", specifier = ">=1.10" },
 ]
-provides-extras = ["dev", "precession", "gui", "gpu", "notebooks"]
+provides-extras = ["dev", "tdv", "precession", "gui", "gpu", "notebooks"]
 
 [[package]]
 name = "referencing"

@@ -75,9 +75,7 @@ def fit_binary(time, flux, error, exposure, prior):
     try:
         import pizzetti
     except ImportError as exc:
-        raise ImportError(
-            "Install quicklook-package[precession] for the pizzetti eclipse model"
-        ) from exc
+        raise ImportError("Install quicklook-package[tdv] for the pizzetti eclipse model") from exc
 
     period, epoch, sec_phase, widths, depths = eclipse_seed(time, flux, prior)
     t = time - epoch

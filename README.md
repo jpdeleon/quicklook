@@ -19,7 +19,7 @@ Although `quicklook` is optimized to find transiting exoplanets, it can also det
 - **Transit detection & vetting** -- Transit Least Squares (TLS) periodogram with advanced vetting flags (depth variance ratio, duration consistency, secondary eclipse SDE, and iterative multi-planet search); quicklook corrects gap-biased transit durations from TLS versions older than 2.0.2
 - **Single-transit search** -- optional search for individual transits that TLS cannot find, with a red-noise-aware box search, a BIC test against step/ramp systematics, its own wider detrending window that is re-fitted with detected events masked, a period lower limit, duotransit pairing with ranked period aliases, and a `none`/`mono`/`duo`/`periodic` classification ([docs](docs/single-transit.md))
 - **TTV search** -- optional per-transit timing fits (free mid-time, depth and duration), an O−C diagram with a robust χ² test against a linear ephemeris, masking at the fitted times in the iterative search, red-noise (β) inflation of the timing errors, vetting against catalogue periods and the stellar rotation period, cycle-count alternatives across sector gaps, a widened search window for large TTVs (`--ttv-window`), chaining of three or more single events, and diagnostic figures (`*_ttv.png`, `*_ttv_transits.png`) from local-baseline timing on the raw flux with injection-calibrated errors, which still work on spotted young stars where TLS fails ([docs](docs/ttv-search.md))
-- **Precession search** -- optional per-sector transit-shape fits (joint `pizzetti` fit with shared a/Rs and limb darkening, free b, Rp/Rs, mid-time and baseline per sector; with `--ttv-search`, each timed transit gets its own refitted mid-time), static/linear/quadratic b(t) models compared by BIC, a candidate test (|db/dt| >= 3σ, ΔBIC >= 2, T14 trend opposite to b), exclusion of sectors that cannot constrain `b` (no transit, or mid-time at its limit), a profile-likelihood error when `b` is pinned at 0, flags for dilution changes (CROWDSAP), mixed cadence, per-sector T0 shifts, the b–Rp/Rs grazing degeneracy (blocking when Rp/Rs also trends) and short baselines, derived di/dt and years until the transit disappears, a `*_precession.png` figure (excluded sectors and those with a `b` uncertainty above ±1 are not drawn), and, for a candidate, a `*_precession_folds.png` figure with the phase-folded transit of each sector. An eclipsing-binary branch (`--precession-mode eb`, or auto from SIMBAD) fits the inner-binary inclination per sector with a two-star eclipse model, checks it against the measured depth trend, and gives an upper limit on the triple's nodal precession period ([docs](docs/precession-search.md))
+- **TDV search** -- optional per-sector transit-shape fits (joint `pizzetti` fit with shared a/Rs and limb darkening, free b, Rp/Rs, mid-time and baseline per sector; with `--ttv-search`, each timed transit gets its own refitted mid-time), static/linear/quadratic b(t) models compared by BIC, a candidate test (|db/dt| >= 3σ, ΔBIC >= 2, T14 trend opposite to b), exclusion of sectors that cannot constrain `b` (no transit, or mid-time at its limit), a profile-likelihood error when `b` is pinned at 0, flags for dilution changes (CROWDSAP), mixed cadence, per-sector T0 shifts, the b–Rp/Rs grazing degeneracy (blocking when Rp/Rs also trends) and short baselines, derived di/dt and years until the transit disappears, a `*_tdv.png` figure (excluded sectors and those with a `b` uncertainty above ±1 are not drawn), and, for a candidate, a `*_tdv_folds.png` figure with the phase-folded transit of each sector. An eclipsing-binary branch (`--tdv-mode eb`, or auto from SIMBAD) fits the inner-binary inclination per sector with a two-star eclipse model, checks it against the measured depth trend, and gives an upper limit on the triple's nodal precession period ([docs](docs/tdv-search.md))
 - **Broken time axes** -- in every layout (periodic, TTV, mono, duo), light-curve panels of multi-sector data are split at gaps longer than 10 d into one equal-width sub-axes per sector, so each sector stays readable
 - **Neighbor check** -- Gaia source overlay on cached archival sky images, with optional nearby SIMBAD object labels
 - **Batch processing** -- `--each-sector` mode, GNU parallel support, and candidate ranking tools
@@ -85,7 +85,7 @@ Each notebook installs `quicklook` when opened in Colab.
 | [`examples.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/examples.ipynb) | Quick-look basics: a planet, an eclipsing binary and more | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/examples.ipynb) |
 | [`single_transit_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/single_transit_search.ipynb) | Mono- and duotransit search (TOI-2180 b) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/single_transit_search.ipynb) |
 | [`ttv_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/ttv_search.ipynb) | TTV search (TOI-216 c, TOI-6109 b) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/ttv_search.ipynb) |
-| [`precession_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/precession_search.ipynb) | Precession search (TOI-1355 b, V907 Sco) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/precession_search.ipynb) |
+| [`tdv_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/tdv_search.ipynb) | TDV search (TOI-1355 b, V907 Sco) | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/tdv_search.ipynb) |
 
 ## Usage
 
@@ -162,15 +162,15 @@ ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --ttv-search \
   --custom-ephem 2458798.0657 0.001 8.538878 0.00001 3.25 0.3 --save
 
 # Fit the transit shape per sector and test for a secular drift in the impact
-# parameter b (nodal precession); needs >=2 stitched sectors spanning >=1 yr.
+# parameter b (a transit duration variation, TDV); needs >=2 stitched sectors spanning >=1 yr.
 # ExoFOP R*, M* (when available) constrain a/Rs, which matters at moderate b.
-pip install 'quicklook-package[precession]'
-ql run --name TOI-1355 --sector all --exptime 120 --precession-search --save
+pip install 'quicklook-package[tdv]'
+ql run --name TOI-1355 --sector all --exptime 120 --tdv-search --save
 # Eclipsing binary in a triple: fit the inner inclination per sector
 # (give the binary period with T0 at the primary eclipse).
-ql run --name <EB> --sector all --exptime 120 --precession-search --precession-mode eb \
+ql run --name <EB> --sector all --exptime 120 --tdv-search --tdv-mode eb \
   --custom-ephem <T0> <T0err> <P> <Perr> <T14 [h]> <T14err> --save
-# See docs/precession-search.md for the TOI-1355 and V907 Sco examples and validation.
+# See docs/tdv-search.md for the TOI-1355 and V907 Sco examples and validation.
 
 # Run on every available sector
 ql run --name TOI-125.01 --each-sector --save
@@ -202,7 +202,7 @@ Add `--ttv-search` to fit individual mid-times on native-cadence photometry
 with the rotation GP and a shared transit shape. See [TTV timing](docs/ttv-search.md).
 `--edge-cutoff DAYS` trims ramps at the edges of the data and of gaps longer
 than 1 d before the joint fit; unlike Wōtan, gp-joint trims nothing unless it
-is given. The joint search refuses `--precession-search` and the Wōtan options
+is given. The joint search refuses `--tdv-search` and the Wōtan options
 it would ignore (`--window-length`, `--sigma-clip-flat`, `--gp-kernel`,
 `--gp-kernel-size`).
 [Example output for HD 110082, sector 27 (QLP)](docs/img/hd110082-joint-gp.png).
@@ -297,7 +297,7 @@ Each running job streams its output log live. Finished jobs (done, error, or can
 
 ![QuickLook Web GUI](docs/img/ql-gui.png)
 
-Search options such as **Single-transit search**, **TTV search** and **Precession search** live under **Period Search**:
+Search options such as **Single-transit search**, **TTV search** and **TDV search** live under **Period Search**:
 
 ![Period Search options](docs/img/ql-gui-period-search.png)
 

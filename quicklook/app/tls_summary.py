@@ -31,10 +31,14 @@ from quicklook.pipelines import HLSP_PIPELINES
 
 # Bump whenever ``extract_fields`` changes what it stores, so rows cached by
 # an older version are re-extracted instead of being served stale.
-FIELDS_VERSION = 5
+FIELDS_VERSION = 6
 _VERSION_KEY = "_v"
 
 TLS_GLOB = "*_tls.h5"
+
+# TDV-search keys, newest first: runs saved before the TDV rename (#102) use
+# ``precession_*``.
+TDV_KEY_PREFIXES = ("tdv_", "precession_")
 
 # Array-valued entries the table reads. Scalars live in the JSON attribute,
 # which h5io.load always returns, so only datasets need to be listed here.
@@ -208,15 +212,23 @@ def extract_fields(data: dict[str, Any], stem: str) -> dict[str, Any]:
         "ttv_detected": coerce_scalar(data.get("ttv_detected")),
         "ttv_amp_min": _days_to_minutes(coerce_scalar(data.get("ttv_amplitude"))),
         "ttv_pvalue": coerce_scalar(data.get("ttv_pvalue")),
-        # Precession search (absent unless --precession-search was used).
-        "prec_db_dt": coerce_scalar(data.get("precession_db_dt")),
-        "prec_sigma": coerce_scalar(data.get("precession_significance")),
-        "prec_candidate": coerce_scalar(data.get("precession_candidate")),
-        "prec_flags": coerce_scalar(data.get("precession_flags")),
-        "prec_mode": coerce_scalar(data.get("precession_mode")),
-        "prec_di_dt": coerce_scalar(data.get("precession_di_dt")),
+        # TDV search (absent unless --tdv-search was used).
+        "tdv_db_dt": _tdv_scalar(data, "db_dt"),
+        "tdv_sigma": _tdv_scalar(data, "significance"),
+        "tdv_candidate": _tdv_scalar(data, "candidate"),
+        "tdv_flags": _tdv_scalar(data, "flags"),
+        "tdv_mode": _tdv_scalar(data, "mode"),
+        "tdv_di_dt": _tdv_scalar(data, "di_dt"),
     }
     return {key: _json_safe(val) for key, val in fields.items()}
+
+
+def _tdv_scalar(data: dict[str, Any], name: str) -> Any:
+    """A TDV-search scalar, read from ``tdv_<name>`` or a pre-rename ``precession_<name>``."""
+    for prefix in TDV_KEY_PREFIXES:
+        if (key := f"{prefix}{name}") in data:
+            return coerce_scalar(data[key])
+    return None
 
 
 def _days_to_minutes(value: Any) -> float | None:

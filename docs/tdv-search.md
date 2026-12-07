@@ -1,39 +1,98 @@
-# Precession search
+# TDV search
 
-Nodal precession changes the sky-projected impact parameter `b` over years.
-The transit gets shorter and shallower as `b` grows (and longer as it shrinks),
-so two or more TESS sectors far enough apart can show a secular drift in
-transit shape. `--precession-search` fits the transit shape in each sector and
-tests whether `b` changes with time.
+A transit duration variation (TDV) is a change in transit duration over time.
+The search is named after what it measures, not after a cause, in the same way
+as the [TTV search](ttv-search.md).
+A slow change in the sky-projected impact parameter `b` makes the transit
+shorter and shallower as `b` grows (and longer as it shrinks). Two or more
+TESS sectors far enough apart can then show a secular drift in transit shape.
+`--tdv-search` fits the transit shape in each sector and tests whether `b`
+changes with time. It looks for a slow trend only. Duration changes that vary
+from one transit to the next are not modelled.
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/precession_search.ipynb) Example notebook: [`notebook/precession_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/precession_search.ipynb) runs the TOI-1355 b and V907 Sco examples below.
+Until #102 the search was called the "precession search". The old names still
+work, with a deprecation warning: the `quicklook.precession*` modules,
+`--precession-search`, `--precession-mode`, the `precession_search` and
+`precession_mode` arguments of `TessQuickLook`, and the `precession` extra. New
+runs write `tdv_*` HDF5 keys and `*_tdv.png` / `*_tdv_folds.png` figures. The
+GUI run summary still reads the `precession_*` keys of older runs.
+
+## Causes of TDVs
+
+Agol & Fabrycky (2018, §3.2) list three causes for planets around a single
+star:
+
+1. **Torque from the star's rotational oblateness.** The stellar equatorial
+   bulge torques the orbit. This is a convincing model for the duration
+   changes of Kepler-13 b (Szabó et al. 2012).
+2. **Eccentricity variations from resonant interactions.** Near a mean-motion
+   resonance the planets' eccentricities oscillate. This changes both the
+   length of the chord across the star and the speed of the planet along it.
+   Observed in KOI-142 (Nesvorný et al. 2013).
+3. **Inclination changes from secular precession of the orbital plane.**
+   Torques from other planets tilt the orbit, which changes the chord length.
+   Observed in Kepler-117 (Almenara et al. 2015) and Kepler-108 (Mills &
+   Fabrycky 2017). KOI-120.01 went from fully transiting to no transits at all
+   during the Kepler mission.
+
+Slow secular precession of the eccentricity is expected from general relativity,
+stellar oblateness and tidal distortion. For planets around single stars it has
+not yet produced an observable TDV.
+
+Circumbinary planets add two more:
+
+- **Moving-target effect.** If the transit happens while the star moves in the
+  same direction as the planet, the transit lasts longer. If they move in
+  opposite directions, it is shorter.
+- **Extreme precession.** In Kepler-413 (Kostov et al. 2014) a 4° mutual
+  inclination made the transits stop and then start again nearly half a
+  precession cycle later.
+
+The `eb` mode measures a related effect in hierarchical triples, where the
+third star makes the inner binary's orbit precess (V907 Sco, Zasche et al.
+2023; see [Eclipsing binaries](#eclipsing-binaries)).
+
+### What the fit can tell apart
+
+The planet branch fits a circular orbit with `a/Rs` shared across sectors.
+Any duration change is therefore expressed as a drift in `b`. The table shows
+how each cause appears in that fit:
+
+| Cause | How it appears in the fit |
+|-------|---------------------------|
+| Stellar-oblateness torque, secular inclination change | A drift in `b` at fixed `a/Rs`, with `T14` trending opposite to `b`. The reported `di/dt` describes the actual change in inclination. |
+| Resonant eccentricity variation | Chord length and chord speed change, but the fit expresses both as a drift in `b`, so `di/dt` does not describe a real change in inclination. Such systems usually show TTVs as well, so run `--ttv-search` in the same command. |
+| Circumbinary moving-target effect | Not modelled. The search assumes a single star and a fixed ephemeris for each sector. |
+| Transits that stop or start | A sector without a detectable transit is reported as `no_transit` and excluded from the fit. No depth upper limit is computed. |
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/tdv_search.ipynb) Example notebook: [`notebook/tdv_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/tdv_search.ipynb) runs the TOI-1355 b and V907 Sco examples below.
 
 Install the optional transit-fitting dependency before running the search.
 
 ```bash
-pip install 'quicklook-package[precession]'
-ql run --name TOI-1355 --sector all --exptime 120 --precession-search --save
+pip install 'quicklook-package[tdv]'
+ql run --name TOI-1355 --sector all --exptime 120 --tdv-search --save
 ```
 
 In the GUI: Sector `all` (or a list such as `57,58,77-84`), Exposure Time
-`120`, tick **Precession search** under Period Search, and Run. The
-`*_precession.png` figure is shown under the quicklook figure. With Period
+`120`, tick **TDV search** under Period Search, and Run. The
+`*_tdv.png` figure is shown under the quicklook figure. With Period
 Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below:
 
-![TOI-1355 precession run in the GUI](img/ql-gui-precession-result.png)
+![TOI-1355 TDV run in the GUI](img/ql-gui-precession-result.png)
 
 The search runs after the TLS (and optional TTV) search. It needs a
 multi-sector light curve (`--sector all` or `--sectors ...`; quicklook already
 requires a single `--exptime` there, so cadences are not mixed) and either a
 periodic TLS signal (SDE >= 7, >= 3 transits) or a `--custom-ephem`.
 
-`--precession-mode` picks the branch: `planet` (fit `b` per sector, below),
+`--tdv-mode` picks the branch: `planet` (fit `b` per sector, below),
 `eb` (fit the inner-binary inclination of an eclipsing binary; see
 [Eclipsing binaries](#eclipsing-binaries)) or `auto` (the default: `eb` when
 SIMBAD lists the target as an eclipsing binary, else `planet`). The GUI has
-the same choice next to the **Precession search** checkbox.
+the same choice next to the **TDV search** checkbox.
 
-For a planet with suspected timing variations, enable `--ttv-search --precession-search`
+For a planet with suspected timing variations, enable `--ttv-search --tdv-search`
 in the same multi-sector run. The first pass locates individual transits. The
 shape fit centers its windows on those measurements and refits each measured
 midtime alongside the sector geometry. This accounts for timing uncertainty in
@@ -46,10 +105,10 @@ that falls in a gap or past the sector edge is left out, since it cannot
 constrain a mid-time. If the first pass yields no usable times
 for the selected ephemeris, the usual per-sector fit runs. A significant TTV
 detection is optional. The original TTV O–C series stays available. For sectors
-with usable timings, the HDF5 arrays `precession_timing_sector`,
-`precession_timing_epoch`, and `precession_timing_offset` give the final offset
+with usable timings, the HDF5 arrays `tdv_timing_sector`,
+`tdv_timing_epoch`, and `tdv_timing_offset` give the final offset
 in days for each covered epoch, including shared offsets for untimed events.
-In those sectors `precession_dt0` is the mean offset across covered epochs.
+In those sectors `tdv_dt0` is the mean offset across covered epochs.
 The planet branch always writes the three arrays; they are empty when no sector
 had usable timings.
 
@@ -74,7 +133,8 @@ had usable timings.
    generalized least squares using the joint fit’s full covariance between sector impact parameters, compared by BIC.
 
 Geometry (circular orbit): `b = (a/Rs) cos i`, so
-`di/dt = -(db/dt) / ((a/Rs) sin i)`. Only `|b|` is measurable, so a trend that
+`di/dt = -(db/dt) / ((a/Rs) sin i)`, valid when the drift comes from a change in
+inclination (see [Causes of TDVs](#causes-of-tdvs)). Only `|b|` is measurable, so a trend that
 passes through `b = 0` looks like a V.
 
 ## Corrupted transit windows
@@ -88,7 +148,7 @@ isolated outliers, and two equally bad windows are not removed.
 ## Sector quality
 
 A sector is left out of the trend fits, and listed in the verdict and in
-`precession_excluded_sectors`, when it cannot constrain `b`:
+`tdv_excluded_sectors`, when it cannot constrain `b`:
 
 | Quality | Meaning |
 |---------|---------|
@@ -103,7 +163,7 @@ held fixed, so it is somewhat optimistic). A vanished transit is reported as
 
 ## Candidate test
 
-A **precession candidate** needs all of:
+A **TDV candidate** needs all of:
 
 - `|db/dt| >= 3σ`
 - `BIC(static) - BIC(linear) >= 2`
@@ -129,22 +189,22 @@ A **precession candidate** needs all of:
 ## Outputs
 
 - Log line with `db/dt`, significance, ΔBIC, the verdict and flags.
-- `*_precession.png`: `b`, `T14` and `(Rp/Rs)^2` per sector against time, with
+- `*_tdv.png`: `b`, `T14` and `(Rp/Rs)^2` per sector against time, with
   the static/linear/quadratic fits on the `b` panel. A sector whose `b`
   uncertainty is larger than ±1, or that was excluded, is left out of all three panels and named in
   the figure. A large uncertainty only affects the figure; an excluded sector is also left
   out of the trend fits. The saved `*_tls.h5` arrays include every sector.
-- `*_precession_folds.png` (planet branch, candidates only): the phase-folded
+- `*_tdv_folds.png` (planet branch, candidates only): the phase-folded
   transit of each sector with its best-fit model and fitted `b` and `T14`, plus
   a panel overlaying every sector's model, to see the change in impact
   parameter directly.
-- `*_tls.h5` keys (with `--save`): `precession_candidate`, `precession_db_dt`
-  (+`_err`), `precession_significance`, `precession_delta_bic`,
-  `precession_baseline_yr`, `precession_di_dt` (deg/yr),
-  `precession_years_to_exit` (years from the last sector until
-  `b = 1 + Rp/Rs`), `precession_flags`, `precession_reason`,
-  `precession_a_rs`, `precession_a_rs_prior`, `precession_excluded_sectors`, and per-sector arrays
-  `precession_{sectors,t_mid,b,b_err,rp_rs,rp_rs_err,depth,depth_err,t14,t14_err,dt0,cadence,crowdsap,flfrcsap,corr_b_rp}`.
+- `*_tls.h5` keys (with `--save`): `tdv_candidate`, `tdv_db_dt`
+  (+`_err`), `tdv_significance`, `tdv_delta_bic`,
+  `tdv_baseline_yr`, `tdv_di_dt` (deg/yr),
+  `tdv_years_to_exit` (years from the last sector until
+  `b = 1 + Rp/Rs`), `tdv_flags`, `tdv_reason`,
+  `tdv_a_rs`, `tdv_a_rs_prior`, `tdv_excluded_sectors`, and per-sector arrays
+  `tdv_{sectors,t_mid,b,b_err,rp_rs,rp_rs_err,depth,depth_err,t14,t14_err,dt0,cadence,crowdsap,flfrcsap,corr_b_rp}`.
 
 For TOI-1355 b, the sector panels show how each fitted model follows the
 phase-folded transit data. Compare the overlaid models to see how the fitted
@@ -156,11 +216,11 @@ transit duration changes across sectors.
 
 In a hierarchical triple the third star makes the inner binary's orbit
 precess, so its inclination `i` can drift by degrees per year and the eclipses
-deepen or fade (V907 Sco, Zasche et al. 2023). `--precession-mode eb` fits `i`
+deepen or fade (V907 Sco, Zasche et al. 2023). `--tdv-mode eb` fits `i`
 in each sector.
 
 ```bash
-ql run --name <EB> --sector all --exptime 120 --precession-search --precession-mode eb \
+ql run --name <EB> --sector all --exptime 120 --tdv-search --tdv-mode eb \
   --custom-ephem <T0> <T0err> <P> <Perr> <T14 [h]> <T14err> --save
 ```
 
@@ -193,7 +253,7 @@ the data alone: the out-of-eclipse median minus the mean within 0.1 T14 of
 mid-eclipse. As `i` moves toward 90° the eclipse deepens, so this depth must
 trend with the same sign as `di/dt`.
 
-A **precession candidate** needs `|di/dt| >= 3σ`, `ΔBIC >= 2` and none of the
+A **TDV candidate** needs `|di/dt| >= 3σ`, `ΔBIC >= 2` and none of the
 blocking flags:
 
 | Flag | Blocks | Meaning |
@@ -220,9 +280,9 @@ J = 26.2°) it gives 63.7 yr against the published 63.5 (+3.3/-2.6) yr.
 **Validation: V907 Sco (real data).** V907 Sco has only FFI light curves,
 at a different cadence in each sector (S13: 30 min, S39: 10 min, S66: 200 s),
 so `ql run --sector all` (one `--exptime`) cannot stitch them;
-`scripts/validate_precession_v907sco.py` downloads the TESS-SPOC light curves,
+`scripts/validate_tdv_v907sco.py` downloads the TESS-SPOC light curves,
 flattens each sector with both eclipses masked and calls
-`search_eb_precession` with the Zasche et al. ephemeris.
+`search_eb_tdv` with the Zasche et al. ephemeris.
 
 | Sector (year) | this branch: `i` | depth | Zasche et al. 2023: `i1` |
 |---|---|---|---|
@@ -240,24 +300,24 @@ Jacobian and do not include this model systematic; treat them as lower limits.
 The fitted secondary offset (−19.9 min, flagged `eccentric`) has the sign and
 size that the published `e cos ω` predicts (−15 min).
 
-![V907 Sco EB precession figure](img/precession-v907sco.png)
+![V907 Sco EB TDV figure](img/precession-v907sco.png)
 
 **Outputs.** The log line gives `di/dt` and the period limit.
-`*_precession.png` shows `i` (with the trend fits), T14 and the measured
-primary depth (open squares: model depth). `*_tls.h5` has `precession_mode =
-"eb"`, `precession_{di_dt,db_dt,ddepth_dt}` (+`_err`),
-`precession_significance`, `precession_delta_bic`, `precession_baseline_yr`,
-`precession_max_nodal_period_yr`, the binary
-`precession_eb_{r_sum,k,sb_ratio,dt_sec}` (+`_err`) and
-`precession_eb_third_light`, and per-sector arrays
-`precession_{sectors,t_mid,inc,inc_err,b,b_err,depth,depth_err,depth_data,depth_data_err,t14,t14_err,dt0,cadence,crowdsap,flfrcsap,has_secondary}`.
+`*_tdv.png` shows `i` (with the trend fits), T14 and the measured
+primary depth (open squares: model depth). `*_tls.h5` has `tdv_mode =
+"eb"`, `tdv_{di_dt,db_dt,ddepth_dt}` (+`_err`),
+`tdv_significance`, `tdv_delta_bic`, `tdv_baseline_yr`,
+`tdv_max_nodal_period_yr`, the binary
+`tdv_eb_{r_sum,k,sb_ratio,dt_sec}` (+`_err`) and
+`tdv_eb_third_light`, and per-sector arrays
+`tdv_{sectors,t_mid,inc,inc_err,b,b_err,depth,depth_err,depth_data,depth_data_err,t14,t14_err,dt0,cadence,crowdsap,flfrcsap,has_secondary}`.
 
 ```python
-from quicklook.precession_eb import (
-    search_eb_precession, nodal_precession_period, max_inclination_rate,
+from quicklook.tdv_eb import (
+    search_eb_tdv, nodal_precession_period, max_inclination_rate,
 )
 
-result = search_eb_precession(time, flux, flux_err, spans, period, t0, duration,
+result = search_eb_tdv(time, flux, flux_err, spans, period, t0, duration,
                               third_light=0.0)
 result.di_dt, result.di_dt_err, result.is_candidate, result.max_nodal_period_yr
 p_nu = nodal_precession_period(p_inner, p_outer, m1a, m1b, m_third, mutual_inc_deg, e_outer)
@@ -266,9 +326,9 @@ p_nu = nodal_precession_period(p_inner, p_outer, m1a, m1b, m_third, mutual_inc_d
 ## Python API
 
 ```python
-from quicklook.precession import SectorSpan, search_precession, a_rs_from_star
+from quicklook.tdv import SectorSpan, search_tdv, a_rs_from_star
 
-result = search_precession(
+result = search_tdv(
     time, flux, flux_err, spans, period, t0, duration,
     a_rs_prior=a_rs_from_star(period, r_star, m_star, r_err, m_err),
 )
@@ -278,7 +338,7 @@ result.db_dt, result.db_dt_err, result.is_candidate, result.flags
 ## Validation
 
 **TOI-1355 b (real data).** `ql run --name TOI-1355 --sector all --exptime 120
---period-limits 2.1 2.25 --precession-search` fits the five 2-min sectors
+--period-limits 2.1 2.25 --tdv-search` fits the five 2-min sectors
 (57, 58, 77, 78, 84; 2.0 yr) and, in the original diagonal-error validation, gave `db/dt = 0.0149 ± 0.0012 /yr`
 (12σ, ΔBIC = 146, candidate), within 1σ of the published
 `0.01633 +0.00081/-0.00076 /yr` (Watanabe et al. 2026, who also used the
@@ -298,11 +358,11 @@ common baseline of 1 — visible as level jumps between TOI-1355's five sectors
 in the raw light curve, which biased the per-sector transit-shape fit this
 search depends on.
 
-![TOI-1355 precession figure](img/precession-toi1355.png)
+![TOI-1355 TDV figure](img/precession-toi1355.png)
 
 On synthetic four-sector light curves (three years, b ≈ 0.8) the tests check
 recovery of an injected `db/dt` of ±0.03–0.04 /yr and a null false-positive
-rate ≤ 5% over 20 noise realisations (`tests/test_precession.py`).
+rate ≤ 5% over 20 noise realisations (`tests/test_tdv.py`).
 
 ## Not yet implemented
 
@@ -316,6 +376,8 @@ rate ≤ 5% over 20 noise realisations (`tests/test_precession.py`).
 
 ## References
 
+- Agol & Fabrycky (2018), transit timing and duration variations (review, Handbook of Exoplanets), arXiv:1706.09849
+- Almenara et al. (2015), Kepler-117; Mills & Fabrycky (2017), Kepler-108; Nesvorný et al. (2013), KOI-142; Kostov et al. (2014), Kepler-413 (TDV examples cited by Agol & Fabrycky)
 - Watanabe et al. (2026), TOI-1355 b, arXiv:2608.17387
 - Zasche et al. (2023), V907 Sco, arXiv:2302.04613
 - Watanabe, Narita & Hori (2024), TOI-1518 b, PASJ, doi:10.1093/pasj/psae019

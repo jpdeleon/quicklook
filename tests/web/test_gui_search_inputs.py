@@ -1,7 +1,7 @@
 """Search inputs in the web GUI: multi-sector runs, the custom ephemeris, result figures.
 
 The GUI used to read Sector as an integer, so "all" silently became -1 (latest
-sector) and Precession search always skipped as "single sector"; a malformed
+sector) and TDV search always skipped as "single sector"; a malformed
 custom ephemeris was dropped silently (TLS ran instead) or failed in the worker.
 """
 
@@ -52,15 +52,15 @@ def test_multi_sector_needs_exptime():
     assert _validate_params(_parse_params({"sector": "all", "exptime": "120"}))
 
 
-def test_precession_needs_multi_sector():
-    with pytest.raises(app_module.ParamError, match="Precession search"):
-        _validate_params(_parse_params({"sector": "57", "precession_search": "on"}))
-    ok = _parse_params({"sector": "57,58", "exptime": "120", "precession_search": "on"})
-    assert _validate_params(ok)["precession_search"] is True
+def test_tdv_needs_multi_sector():
+    with pytest.raises(app_module.ParamError, match="TDV search"):
+        _validate_params(_parse_params({"sector": "57", "tdv_search": "on"}))
+    ok = _parse_params({"sector": "57,58", "exptime": "120", "tdv_search": "on"})
+    assert _validate_params(ok)["tdv_search"] is True
 
 
-def test_precession_rejected_for_fan_out_runs():
-    params = _parse_params({"precession_search": "on"})
+def test_tdv_rejected_for_fan_out_runs():
+    params = _parse_params({"tdv_search": "on"})
     with pytest.raises(app_module.ParamError, match="untick"):
         _validate_params(params, fan_out=True)
     # Fan-out runs ignore the Sector field, so no exposure time is needed.
@@ -77,8 +77,16 @@ def test_dedup_signature_distinguishes_sector_lists():
 # --- routes ---------------------------------------------------------------------------
 
 
+def test_legacy_web_submission_runs_eb_search(client):
+    form = _form(sector="all", exptime="120", precession_search="on", precession_mode="eb")
+    assert client.post("/submit", data=form).get_json()["ok"]
+    ((_, params),) = client.submitted
+    assert params["tdv_search"] is True
+    assert params["tdv_mode"] == "eb"
+
+
 def test_submit_all_reaches_the_pipeline_as_all(client):
-    rv = client.post("/submit", data=_form(sector="all", exptime="120", precession_search="on"))
+    rv = client.post("/submit", data=_form(sector="all", exptime="120", tdv_search="on"))
     assert rv.get_json()["ok"] is True
     (_, params), *_ = client.submitted
     assert params["sector"] == "all" and params["exptime"] == 120
@@ -89,7 +97,7 @@ def test_submit_all_reaches_the_pipeline_as_all(client):
     [
         (_form(sector="57;58"), "Sector"),
         (_form(sector="all"), "Exposure Time"),
-        (_form(sector="-1", precession_search="on"), "Precession search"),
+        (_form(sector="-1", tdv_search="on"), "TDV search"),
     ],
 )
 def test_submit_rejects_with_reason(client, form, reason):
@@ -99,18 +107,18 @@ def test_submit_rejects_with_reason(client, form, reason):
     assert client.submitted == []
 
 
-def test_each_sector_submit_rejects_precession(client):
+def test_each_sector_submit_rejects_tdv(client):
     rv = client.post(
         "/each-sector-submit",
-        json={"name": "TOI-1355", "sectors": [57, 58], "params": {"precession_search": "on"}},
+        json={"name": "TOI-1355", "sectors": [57, 58], "params": {"tdv_search": "on"}},
     )
     assert rv.status_code == 400 and client.submitted == []
 
 
-def test_each_pipeline_submit_rejects_precession(client):
+def test_each_pipeline_submit_rejects_tdv(client):
     rv = client.post(
         "/each-pipeline-submit",
-        json={"name": "TOI-1355", "pipelines": ["spoc"], "params": {"precession_search": "on"}},
+        json={"name": "TOI-1355", "pipelines": ["spoc"], "params": {"tdv_search": "on"}},
     )
     assert rv.status_code == 400 and client.submitted == []
 
@@ -155,16 +163,16 @@ def _touch(path, age):
     os.utime(path, (stamp, stamp))
 
 
-def test_results_json_shows_quicklook_figure_with_precession_as_extra(monkeypatch, tmp_path):
+def test_results_json_shows_quicklook_figure_with_tdv_as_extra(monkeypatch, tmp_path):
     stem = "TOI1355_sall_spoc_pdcsap_120s"
     _touch(tmp_path / f"{stem}_tls.h5", 30)
     _touch(tmp_path / f"{stem}.png", 20)
-    _touch(tmp_path / f"{stem}_precession.png", 10)  # newest, but not the main figure
+    _touch(tmp_path / f"{stem}_tdv.png", 10)  # newest, but not the main figure
     monkeypatch.setattr(app_module, "OUTPUT_DIR", tmp_path)
     with app_module.app.test_client() as c:
         data = c.get("/results-json/TOI-1355").get_json()
     assert data["image"].endswith(f"{stem}.png")
-    assert [e["name"] for e in data["extras"]] == [f"{stem}_precession.png"]
+    assert [e["name"] for e in data["extras"]] == [f"{stem}_tdv.png"]
 
 
 def test_results_json_without_h5_falls_back_to_newest(monkeypatch, tmp_path):
@@ -282,7 +290,7 @@ def test_results_json_prefers_paths_recorded_by_the_worker(monkeypatch, tmp_path
     stem = "TOI1355_sall_pdcsap_sc"
     _touch(tmp_path / f"{stem}_tls.h5", 30)
     _touch(tmp_path / f"{stem}.png", 20)
-    _touch(tmp_path / f"{stem}_precession.png", 10)
+    _touch(tmp_path / f"{stem}_tdv.png", 10)
     _touch(tmp_path / f"{stem}_ttv.png", 30)  # stale diagnostic from a prior run
     _touch(tmp_path / f"{stem}_custom.png", 1)  # separate run with a suffix
     _touch(tmp_path / "TOI1355_s84_pdcsap_sc.png", 1)  # newer run of another job
@@ -291,7 +299,7 @@ def test_results_json_prefers_paths_recorded_by_the_worker(monkeypatch, tmp_path
         app_module.jobs,
         "TOI-1355_spoc",
         {
-            "output_extras": [tmp_path / f"{stem}_precession.png"],
+            "output_extras": [tmp_path / f"{stem}_tdv.png"],
             "output_png": str(tmp_path / f"{stem}.png"),
             "output_h5": str(tmp_path / f"{stem}_tls.h5"),
         },
@@ -299,7 +307,7 @@ def test_results_json_prefers_paths_recorded_by_the_worker(monkeypatch, tmp_path
     with app_module.app.test_client() as c:
         data = c.get("/results-json/TOI-1355_spoc").get_json()
     assert data["image"].endswith(f"{stem}.png") and data["h5"].endswith(f"{stem}_tls.h5")
-    assert [e["name"] for e in data["extras"]] == [f"{stem}_precession.png"]
+    assert [e["name"] for e in data["extras"]] == [f"{stem}_tdv.png"]
 
 
 @pytest.mark.parametrize("save", [True, False])

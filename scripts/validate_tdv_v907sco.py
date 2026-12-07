@@ -1,15 +1,15 @@
 #!/usr/bin/env python
-"""Real-data check of the EB precession branch on V907 Sco (needs network).
+"""Real-data check of the EB TDV branch on V907 Sco (needs network).
 
 Internal dev tool, not part of the installed package. V907 Sco has only FFI
 light curves, at a different cadence in each sector (S13: 30 min, S39: 10 min,
 S66: 200 s), so ``ql run --sector all`` (one ``--exptime``) cannot stitch them.
 This script downloads the TESS-SPOC light curves, flattens each sector with
-both eclipses masked, and calls ``search_eb_precession`` directly.
+both eclipses masked, and calls ``search_eb_tdv`` directly.
 
 Usage:
 
-    uv run python scripts/validate_precession_v907sco.py [--flux pdcsap_flux]
+    uv run python scripts/validate_tdv_v907sco.py [--flux pdcsap_flux]
         [--third-light 0.0] [--out docs/img/precession-v907sco.png]
 
 Reference: Zasche et al. (2023), arXiv:2302.04613, Table 2 (i1 = 73.37 deg in
@@ -26,9 +26,9 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 import lightkurve as lk
 import numpy as np
 
-from quicklook.plot_precession import plot_eb_precession
-from quicklook.precession import sector_span_from_lc
-from quicklook.precession_eb import search_eb_precession
+from quicklook.plot_tdv import plot_eb_tdv
+from quicklook.tdv import sector_span_from_lc
+from quicklook.tdv_eb import search_eb_tdv
 
 PERIOD = 3.7762049  # d, Zasche et al. 2023, Table 1
 T0_BTJD = 2459362.3272 - 2457000.0  # primary eclipse
@@ -69,7 +69,7 @@ def main() -> None:
         errs.append(flat.flux_err.value)
         spans.append(span)
 
-    result = search_eb_precession(
+    result = search_eb_tdv(
         np.concatenate(times),
         np.concatenate(fluxes),
         np.concatenate(errs),
@@ -96,7 +96,7 @@ def main() -> None:
         f"({result.significance:.1f} sigma); P_nodal <= {result.max_nodal_period_yr:.0f} yr"
     )
     print(f"candidate={result.is_candidate} flags={result.flags}")
-    fig = plot_eb_precession(result, "V907 Sco (TESS-SPOC FFI)")
+    fig = plot_eb_tdv(result, "V907 Sco (TESS-SPOC FFI)")
     fig.savefig(args.out, dpi=120, bbox_inches="tight")
     print(f"Saved: {args.out}")
 

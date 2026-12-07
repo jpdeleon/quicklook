@@ -339,8 +339,8 @@ def run_quicklook_background(name, cancel_event, **kwargs):
             iterative_search=kwargs.get("iterative_search", False),
             single_event_search=kwargs.get("single_event_search", False),
             ttv_search=kwargs.get("ttv_search", False),
-            precession_search=kwargs.get("precession_search", False),
-            precession_mode=kwargs.get("precession_mode", "auto"),
+            tdv_search=kwargs.get("tdv_search", False),
+            tdv_mode=kwargs.get("tdv_mode", "auto"),
             min_sde_iterative=kwargs.get("min_sde_iterative", 5.0),
             max_planets=kwargs.get("max_planets"),
             phase_xlim=kwargs.get("phase_xlim"),
@@ -429,13 +429,13 @@ def _get_recent_results(limit=12):
     ]
 
 
-PRECESSION_MODES = ("auto", "planet", "eb")
+TDV_MODES = ("auto", "planet", "eb")
 
 
-def _precession_mode(val):
-    """Normalise the GUI precession-mode field; unknown values fall back to auto."""
+def _tdv_mode(val):
+    """Normalise the GUI tdv-mode field; unknown values fall back to auto."""
     mode = str(val or "auto").strip().lower()
-    return mode if mode in PRECESSION_MODES else "auto"
+    return mode if mode in TDV_MODES else "auto"
 
 
 def _is_truthy(val):
@@ -505,10 +505,10 @@ def _validate_params(params, fan_out=False):
             "Stitching several sectors (Sector = all or a list) needs an Exposure Time "
             "(e.g. 120, 200, 600 or 1800 s) so that only one cadence is stitched."
         )
-    if params.get("precession_search") and not multi:
+    if params.get("tdv_search") and not multi:
         how = "untick 'Run each available sector/pipeline' and set " if fan_out else "set "
         raise ParamError(
-            "Precession search compares sectors, so it needs one stitched multi-sector "
+            "TDV search compares sectors, so it needs one stitched multi-sector "
             f"light curve: {how}Sector to 'all' or a list such as 57,58,77-84."
         )
     return params
@@ -553,8 +553,8 @@ def _parse_params(form):
         "iterative_search": _is_truthy(form.get("iterative_search")),
         "single_event_search": _is_truthy(form.get("single_event_search")),
         "ttv_search": _is_truthy(form.get("ttv_search")),
-        "precession_search": _is_truthy(form.get("precession_search")),
-        "precession_mode": _precession_mode(form.get("precession_mode")),
+        "tdv_search": _is_truthy(form.get("tdv_search", form.get("precession_search"))),
+        "tdv_mode": _tdv_mode(form.get("tdv_mode", form.get("precession_mode"))),
         "min_sde_iterative": safe_float(form.get("min_sde_iterative", 5.0), 5.0),
         "max_planets": safe_int(form.get("max_planets") or None, None),
         "custom_ephem": _parse_custom_ephem(form.get("custom_ephem")),
@@ -585,8 +585,8 @@ def _job_dedup_signature(params):
         bool(params.get("iterative_search", False)),
         bool(params.get("single_event_search", False)),
         bool(params.get("ttv_search", False)),
-        bool(params.get("precession_search", False)),
-        params.get("precession_mode", "auto") if params.get("precession_search") else "auto",
+        bool(params.get("tdv_search", False)),
+        params.get("tdv_mode", "auto") if params.get("tdv_search") else "auto",
     )
 
 
@@ -982,12 +982,12 @@ def _recorded_outputs(target):
 
 
 def _main_and_extra_images(images, h5_path):
-    """The run's quicklook figure and its companions (``*_precession.png``, ...).
+    """The run's quicklook figure and its companions (``*_tdv.png``, ...).
 
     The main figure shares the h5 stem (``X_tls.h5`` -> ``X.png``); companions
     are ``X_*.png``. Without a matching h5 the newest image is the main one,
     as before. Companion figures are written after the main one, so "newest"
-    alone would show e.g. the precession figure in place of the quicklook.
+    alone would show e.g. the TDV figure in place of the quicklook.
     """
     if h5_path is not None:
         stem = h5_path.stem[: -len("_tls")] if h5_path.stem.endswith("_tls") else h5_path.stem

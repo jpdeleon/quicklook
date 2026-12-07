@@ -1,4 +1,4 @@
-"""Precession search wired into TessQuickLook, the saved figure, the h5 summary and the CLI.
+"""TDV search wired into TessQuickLook, the saved figure, the h5 summary and the CLI.
 
 Offline: the pipeline object is built with ``__new__`` and a synthetic stitched light curve.
 """
@@ -19,10 +19,10 @@ from typer.testing import CliRunner
 
 from quicklook import h5io
 from quicklook.cli.app import app
-from quicklook.precession import SectorSpan, sector_span_from_lc
-from quicklook.precession_pipeline import PRECESSION_FIGURE_SUFFIX, PRECESSION_FOLDS_SUFFIX
+from quicklook.tdv import SectorSpan, sector_span_from_lc
+from quicklook.tdv_pipeline import TDV_FIGURE_SUFFIX, TDV_FOLDS_SUFFIX
 from quicklook.tql import TessQuickLook, _TLSResult
-from test_precession import NOISE, PERIOD, T0, _duration, _stitched
+from test_tdv import NOISE, PERIOD, T0, _duration, _stitched
 
 
 def _ql(db_dt=0.04, enabled=True, sde=20.0, spans=None):
@@ -30,7 +30,7 @@ def _ql(db_dt=0.04, enabled=True, sde=20.0, spans=None):
     ql = TessQuickLook.__new__(TessQuickLook)
     ql.verbose = False
     ql.target_name = "synthetic"
-    ql.precession_search = enabled
+    ql.tdv_search = enabled
     ql.single_event_search = False
     ql.exofop_data = {}
     ql._sector_spans = tuple(stitched_spans if spans is None else spans)
@@ -49,106 +49,132 @@ def _ql(db_dt=0.04, enabled=True, sde=20.0, spans=None):
 
 def test_disabled_search_adds_nothing():
     ql = _ql(enabled=False)
-    assert ql.run_precession_search() is None
-    assert "precession_search" not in ql.tls_results
+    assert ql.run_tdv_search() is None
+    assert "tdv_search" not in ql.tls_results
+
+
+def test_legacy_notebook_reads_result_after_running_search():
+    ql = _ql(enabled=False, spans=[])
+    with pytest.warns(DeprecationWarning):
+        ql.precession_search = True
+        ql.precession_mode = "eb"
+        assert ql.resolve_precession_mode() == "eb"
+        result = ql.run_precession_search()
+        assert result.reason == "single sector"
+        assert ql.precession_result is result
+    assert ql.tls_results["tdv_mode"] == "eb"
 
 
 def test_single_sector_is_skipped_with_reason():
     ql = _ql(spans=[SectorSpan(1, 0.0, 27.0)])
-    result = ql.run_precession_search()
+    result = ql.run_tdv_search()
     assert result.reason == "single sector"
-    assert ql.tls_results["precession_search"] is True
-    assert ql.tls_results["precession_candidate"] is False
+    assert ql.tls_results["tdv_search"] is True
+    assert ql.tls_results["tdv_candidate"] is False
 
 
 def test_non_periodic_signal_is_skipped():
     ql = _ql(sde=4.0)
-    result = ql.run_precession_search()
+    result = ql.run_tdv_search()
     assert result.reason == "no periodic signal"
 
 
 def test_search_stores_trend_and_per_sector_arrays():
     ql = _ql(db_dt=0.04)
-    result = ql.run_precession_search()
+    result = ql.run_tdv_search()
     r = ql.tls_results
-    assert result.is_candidate and r["precession_candidate"] is True
-    assert r["precession_db_dt"] == pytest.approx(0.04, abs=3 * r["precession_db_dt_err"])
-    assert r["precession_sectors"].tolist() == [10, 11, 12, 13]
-    assert r["precession_b"].shape == (4,)
-    assert r["precession_a_rs_prior"] is False
+    assert result.is_candidate and r["tdv_candidate"] is True
+    assert r["tdv_db_dt"] == pytest.approx(0.04, abs=3 * r["tdv_db_dt_err"])
+    assert r["tdv_sectors"].tolist() == [10, 11, 12, 13]
+    assert r["tdv_b"].shape == (4,)
+    assert r["tdv_a_rs_prior"] is False
 
 
 def test_a_rs_prior_comes_from_stellar_parameters():
     ql = _ql()
     star = {"R_star": 1.0, "R_star_max": 1.05, "M_star": 1.0, "M_star_max": 1.1}
     with patch.object(TessQuickLook, "_stellar_prior_kwargs", return_value=star):
-        ql.run_precession_search()
-    mean, sigma = ql.precession_a_rs_prior
+        ql.run_tdv_search()
+    mean, sigma = ql.tdv_a_rs_prior
     assert mean == pytest.approx(215.032 * (PERIOD / 365.25) ** (2 / 3), rel=1e-3)
     assert sigma > 0
-    assert ql.tls_results["precession_a_rs_prior"] is True
+    assert ql.tls_results["tdv_a_rs_prior"] is True
 
 
 def test_results_round_trip_through_h5(tmp_path):
     ql = _ql()
-    ql.run_precession_search()
+    ql.run_tdv_search()
     path = tmp_path / "out_tls.h5"
     h5io.save(path, dict(ql.tls_results))
     loaded = h5io.load(path)
-    np.testing.assert_allclose(loaded["precession_b"], ql.tls_results["precession_b"])
-    assert bool(loaded["precession_candidate"]) is True
+    np.testing.assert_allclose(loaded["tdv_b"], ql.tls_results["tdv_b"])
+    assert bool(loaded["tdv_candidate"]) is True
 
 
-def test_saves_precession_figure(tmp_path):
+def test_saves_tdv_figure(tmp_path):
     ql = _ql()
-    ql.run_precession_search()
-    paths = ql._save_precession_figure(tmp_path / "target")
-    assert paths and paths[0].name == "target" + PRECESSION_FIGURE_SUFFIX
+    ql.run_tdv_search()
+    paths = ql._save_tdv_figure(tmp_path / "target")
+    assert paths and paths[0].name == "target" + TDV_FIGURE_SUFFIX
     assert paths[0].stat().st_size > 0
 
 
 def test_candidate_saves_per_sector_folds_figure(tmp_path):
     ql = _ql()
-    assert ql.run_precession_search().is_candidate
-    paths = ql._save_precession_figure(tmp_path / "target")
+    assert ql.run_tdv_search().is_candidate
+    paths = ql._save_tdv_figure(tmp_path / "target")
     assert [p.name for p in paths] == [
-        "target" + PRECESSION_FIGURE_SUFFIX,
-        "target" + PRECESSION_FOLDS_SUFFIX,
+        "target" + TDV_FIGURE_SUFFIX,
+        "target" + TDV_FOLDS_SUFFIX,
     ]
     assert all(p.stat().st_size > 0 for p in paths)
 
 
 def test_non_candidate_skips_folds_figure(tmp_path):
     ql = _ql(db_dt=0.0)
-    result = ql.run_precession_search()
+    result = ql.run_tdv_search()
     assert not result.is_candidate
-    names = [p.name for p in ql._save_precession_figure(tmp_path / "target")]
-    assert names == ["target" + PRECESSION_FIGURE_SUFFIX]
+    names = [p.name for p in ql._save_tdv_figure(tmp_path / "target")]
+    assert names == ["target" + TDV_FIGURE_SUFFIX]
 
 
-def test_overwrite_removes_stale_precession_figures(tmp_path):
+def test_overwrite_removes_stale_tdv_figures(tmp_path):
     stem = tmp_path / "target"
     candidate = _ql()
-    assert candidate.run_precession_search().is_candidate
-    trend, folds = candidate._save_precession_figure(stem)
+    assert candidate.run_tdv_search().is_candidate
+    trend, folds = candidate._save_tdv_figure(stem)
 
     static = _ql(db_dt=0.0)
     static.overwrite = True
-    assert not static.run_precession_search().is_candidate
-    assert static._save_precession_figure(stem) == [trend]
+    assert not static.run_tdv_search().is_candidate
+    assert static._save_tdv_figure(stem) == [trend]
     assert trend.is_file() and not folds.exists()
 
-    candidate._save_precession_figure(stem)
+    candidate._save_tdv_figure(stem)
     disabled = _ql(enabled=False)
     disabled.overwrite = True
-    assert disabled._save_precession_figure(stem) == []
+    assert disabled._save_tdv_figure(stem) == []
     assert not trend.exists() and not folds.exists()
+
+
+@pytest.mark.parametrize("overwrite", [True, False])
+def test_legacy_figures_retired_only_on_overwrite(tmp_path, overwrite):
+    stem = tmp_path / "target"
+    legacy = [
+        tmp_path / ("target" + suffix) for suffix in ("_precession.png", "_precession_folds.png")
+    ]
+    for path in legacy:
+        path.touch()
+    disabled = _ql(enabled=False)
+    disabled.overwrite = overwrite
+    assert disabled._save_tdv_figure(stem) == []
+    assert [path.exists() for path in legacy] == [not overwrite] * 2
 
 
 def test_no_figure_without_fits(tmp_path):
     ql = _ql(sde=4.0)
-    ql.run_precession_search()
-    assert ql._save_precession_figure(tmp_path / "target") == []
+    ql.run_tdv_search()
+    assert ql._save_tdv_figure(tmp_path / "target") == []
 
 
 def test_sector_span_from_lc_reads_dilution_keywords():
@@ -164,13 +190,13 @@ def test_sector_span_from_lc_without_sector_is_none():
     assert sector_span_from_lc(lc) is None
 
 
-def test_cli_exposes_precession_flag():
+def test_cli_exposes_tdv_flag():
     command = typer.main.get_command(app).commands["run"]
     opts = {opt for param in command.params for opt in param.opts}
-    assert "--precession-search" in opts
+    assert "--tdv-search" in opts
 
 
-def test_cli_passes_precession_flag_to_quicklook():
+def test_cli_passes_tdv_flag_to_quicklook():
     with patch("quicklook.tql.TessQuickLook") as ql_cls:
         ql_cls.return_value.plot_tql.return_value = None
         result = CliRunner().invoke(
@@ -183,12 +209,12 @@ def test_cli_passes_precession_flag_to_quicklook():
                 "all",
                 "--exptime",
                 "120",
-                "--precession-search",
+                "--tdv-search",
                 "--save",
             ],
         )
     assert ql_cls.call_args is not None, result.output
-    assert ql_cls.call_args.kwargs["precession_search"] is True
+    assert ql_cls.call_args.kwargs["tdv_search"] is True
 
 
 def test_record_sector_spans_tolerates_non_iterable_collection():
@@ -211,31 +237,31 @@ def test_record_sector_spans_sorts_by_time():
 # --- web GUI ---------------------------------------------------------------------------
 
 
-def test_gui_form_parses_precession_checkbox():
+def test_gui_form_parses_tdv_checkbox():
     from quicklook.app.app import _job_dedup_signature, _parse_params
 
-    on = _parse_params({"precession_search": "on"})
+    on = _parse_params({"tdv_search": "on"})
     off = _parse_params({})
-    assert on["precession_search"] is True and off["precession_search"] is False
+    assert on["tdv_search"] is True and off["tdv_search"] is False
     assert _job_dedup_signature(on) != _job_dedup_signature(off)
 
 
-def test_gui_index_has_precession_checkbox():
+def test_gui_index_has_tdv_checkbox():
     from quicklook.app.app import app as flask_app
 
     html = flask_app.test_client().get("/").get_data(as_text=True)
-    assert 'name="precession_search"' in html
+    assert 'name="tdv_search"' in html
 
 
-def test_gui_summary_extracts_precession_fields():
+def test_gui_summary_extracts_tdv_fields():
     from quicklook.app.tls_summary import extract_fields
 
     ql = _ql()
-    ql.run_precession_search()
+    ql.run_tdv_search()
     fields = extract_fields(dict(ql.tls_results), "synthetic_s10-13_pdcsap_10c")
-    assert fields["prec_candidate"] is True
-    assert fields["prec_db_dt"] == pytest.approx(ql.precession_result.db_dt)
-    assert fields["prec_sigma"] > 3
+    assert fields["tdv_candidate"] is True
+    assert fields["tdv_db_dt"] == pytest.approx(ql.tdv_result.db_dt)
+    assert fields["tdv_sigma"] > 3
 
 
 @pytest.mark.parametrize("drift", [0.0, 0.04])
@@ -250,25 +276,23 @@ def test_two_pass_recovers_geometry_within_sector_ttvs(drift):
     ql.ttv_search = True
     ql.run_ttv_search()
     oc = ql.tls_results["ttv_oc"].copy()
-    result = ql.run_precession_search()
+    result = ql.run_tdv_search()
     assert result.is_candidate == bool(drift)
     assert result.db_dt == pytest.approx(drift, abs=3 * result.db_dt_err)
     np.testing.assert_array_equal(ql.tls_results["ttv_oc"], oc)
-    fitted = dict(
-        zip(ql.tls_results["precession_timing_epoch"], ql.tls_results["precession_timing_offset"])
-    )
+    fitted = dict(zip(ql.tls_results["tdv_timing_epoch"], ql.tls_results["tdv_timing_offset"]))
     for tt in ql.ttv_times:
         assert fitted[tt.epoch] == pytest.approx(np.median(offsets[epochs == tt.epoch]), abs=0.003)
     assert len(ql.ttv_times) > 20
 
 
-def test_precession_discards_timings_from_another_ephemeris():
+def test_tdv_discards_timings_from_another_ephemeris():
     ql = _ql()
     ql.ttv_search = True
     ql.ttv_source = "tls"
     ql._ttv_input_ephem = (PERIOD * 2, T0, _duration())
     ql.ttv_times = (SimpleNamespace(epoch=1, tc=T0 + PERIOD + 0.01, tc_err=0.001),)
-    assert all(not f.epoch_offsets for f in ql.run_precession_search().sector_fits)
+    assert all(not f.epoch_offsets for f in ql.run_tdv_search().sector_fits)
 
 
 def _without_third_transit(ql):
@@ -286,11 +310,11 @@ def test_excluded_sectors_are_saved_and_suggest_a_ttv_search():
     messages = []
     sink = logger.add(messages.append, level="WARNING")
     try:
-        ql.run_precession_search()
+        ql.run_tdv_search()
     finally:
         logger.remove(sink)
 
-    assert ql.tls_results["precession_excluded_sectors"] == "12:no_transit"
+    assert ql.tls_results["tdv_excluded_sectors"] == "12:no_transit"
     assert any("--ttv-search" in str(m) for m in messages)
 
 
@@ -299,9 +323,9 @@ def test_clean_search_excludes_nothing_and_stays_quiet():
     messages = []
     sink = logger.add(messages.append, level="WARNING")
     try:
-        ql.run_precession_search()
+        ql.run_tdv_search()
     finally:
         logger.remove(sink)
 
-    assert ql.tls_results["precession_excluded_sectors"] == ""
+    assert ql.tls_results["tdv_excluded_sectors"] == ""
     assert not any("--ttv-search" in str(m) for m in messages)

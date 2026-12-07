@@ -520,9 +520,9 @@
             <span class="help-tip" tabindex="0" data-tip="Fit every transit of a periodic TLS signal on its own (mid-time free within one duration of the linear prediction) and test the O-C against a linear ephemeris. Needs at least 3 transits. With Single-transit search on, 3+ matching single events can also be chained into a period. Panels 7 and 8 become the transits aligned on their fitted times and the O-C diagram, and the iterative search masks transits at their fitted times.">?</span>
           </span>
           <span class="check-item">
-            <label><input type="checkbox" name="precession_search" id="precession_search"> Precession search</label>
-            <span class="help-tip" tabindex="0" data-tip="Fit the transit shape (impact parameter b, Rp/Rs, T14) in each stitched sector and test for a secular drift in b, as nodal precession produces. Needs a multi-sector run (Sector = all, or a list such as 57,58,77-84, with an Exposure Time) spanning at least a year and a periodic TLS signal or custom ephemeris. Writes a *_precession.png figure and flags dilution changes, grazing degeneracy and short baselines. Mode: Planet fits b per sector; EB fits the inner-binary inclination of an eclipsing binary (needs the binary period with T0 at the primary eclipse, e.g. a custom ephemeris); Auto picks EB when SIMBAD lists an eclipsing binary.">?</span>
-            <select name="precession_mode" id="precession_mode" class="inline-select" aria-label="Precession search mode">
+            <label><input type="checkbox" name="tdv_search" id="tdv_search"> TDV search</label>
+            <span class="help-tip" tabindex="0" data-tip="Fit the transit shape (impact parameter b, Rp/Rs, T14) in each stitched sector and test for a secular drift in b (a transit duration variation, from e.g. nodal precession, stellar-oblateness torque or eccentricity changes). Needs a multi-sector run (Sector = all, or a list such as 57,58,77-84, with an Exposure Time) spanning at least a year and a periodic TLS signal or custom ephemeris. Writes a *_tdv.png figure and flags dilution changes, grazing degeneracy and short baselines. Mode: Planet fits b per sector; EB fits the inner-binary inclination of an eclipsing binary (needs the binary period with T0 at the primary eclipse, e.g. a custom ephemeris); Auto picks EB when SIMBAD lists an eclipsing binary.">?</span>
+            <select name="tdv_mode" id="tdv_mode" class="inline-select" aria-label="TDV search mode">
               <option value="auto">Auto</option>
               <option value="planet">Planet</option>
               <option value="eb">EB</option>
@@ -835,9 +835,9 @@ const PERSIST_FIELDS = [
   'name','sector','pipeline','fluxtype','exptime','quality_bitmask','flatten_method',
   'window_length','edge_cutoff','gp_kernel','pg_method','period_min','period_max',
   'phase_xlim','sigma_clip_raw','sigma_clip_flat','custom_ephem','survey','outdir','suffix',
-  'precession_mode'
+  'tdv_mode'
 ];
-const PERSIST_CHECKS = ['save','verbose','overwrite','mask_ephem','each_sector','each_pipeline','use_priors','show_simbad','iterative_search','single_event_search','ttv_search','precession_search'];
+const PERSIST_CHECKS = ['save','verbose','overwrite','mask_ephem','each_sector','each_pipeline','use_priors','show_simbad','iterative_search','single_event_search','ttv_search','tdv_search'];
 
 function saveFormState() {
   const state = {};
@@ -1305,10 +1305,10 @@ cancelAllBtn.addEventListener('click', async () => {
 
 /* Client-side copy of the server's sector checks, for an immediate message. */
 function sectorPreflight(name, fanOut) {
-  const precession = form.elements['precession_search'] && form.elements['precession_search'].checked;
+  const tdv = form.elements['tdv_search'] && form.elements['tdv_search'].checked;
   if (fanOut) {
-    return precession
-      ? 'Precession search compares sectors in one stitched light curve: untick "Run each available sector/pipeline" and set Sector to "all" or a list.'
+    return tdv
+      ? 'TDV search compares sectors in one stitched light curve: untick "Run each available sector/pipeline" and set Sector to "all" or a list.'
       : '';
   }
   const spec = parseSectorSpec(form.elements['sector'].value);
@@ -1327,8 +1327,8 @@ function sectorPreflight(name, fanOut) {
   if (multi && !form.elements['exptime'].value) {
     return 'Stitching several sectors needs an Exposure Time (e.g. 120, 200, 600 or 1800 s).';
   }
-  if (precession && !multi) {
-    return 'Precession search needs several stitched sectors: set Sector to "all" or a list such as 57,58,77-84.';
+  if (tdv && !multi) {
+    return 'TDV search needs several stitched sectors: set Sector to "all" or a list such as 57,58,77-84.';
   }
   return '';
 }

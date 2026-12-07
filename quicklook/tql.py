@@ -34,8 +34,9 @@ from quicklook.tls_duration import correct_tls_duration
 from quicklook.broken_axis import finish_broken_axes
 from quicklook.single_event_pipeline import SingleEventMixin
 from quicklook.ttv_pipeline import TTVMixin
-from quicklook.precession import sector_span_from_lc
-from quicklook.precession_pipeline import PrecessionMixin
+from quicklook.tdv import sector_span_from_lc
+from quicklook.tdv_compat import merge_deprecated_tdv_options
+from quicklook.tdv_pipeline import TdvMixin
 from quicklook.utils import (
     get_exofop_json,
     get_params_from_exofop,
@@ -390,7 +391,27 @@ def _check_gp_segment_gap(gp_segment_gap, flatten_method):
         raise InvalidInputError("gp_segment_gap must be a finite, positive number of days")
 
 
-class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
+def _resolve_tdv_kwargs(tdv_search, tdv_mode, precession_search, precession_mode):
+    """Fold the deprecated ``precession_*`` keyword arguments (#102) into ``tdv_*``."""
+    legacy = {"precession_search": precession_search, "precession_mode": precession_mode}
+    for old, value in legacy.items():
+        if value is not None:
+            new = old.replace("precession", "tdv")
+            warnings.warn(
+                f"TessQuickLook({old}=...) is deprecated; use {new} instead",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+    try:
+        tdv_search, tdv_mode, _ = merge_deprecated_tdv_options(
+            tdv_search, tdv_mode, precession_search, precession_mode
+        )
+    except ValueError as exc:
+        raise InvalidInputError(str(exc)) from exc
+    return tdv_search, tdv_mode
+
+
+class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
     def __init__(
         self,
         target_name: str,
@@ -433,11 +454,16 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         single_event_search: bool = False,
         ttv_search: bool = False,
         ttv_window: float | None = None,
-        precession_search: bool = False,
-        precession_mode: str = "auto",
+        tdv_search: bool = False,
+        tdv_mode: str | None = None,
         window_t14_multiplier: float | None = None,
         adaptive: bool = False,
+        precession_search: bool | None = None,
+        precession_mode: str | None = None,
     ):
+        tdv_search, tdv_mode = _resolve_tdv_kwargs(
+            tdv_search, tdv_mode, precession_search, precession_mode
+        )
         explicit_detrending = any(
             x is not None for x in (flatten_method, window_length, window_t14_multiplier)
         )
@@ -448,13 +474,13 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             window_t14_multiplier = 5.0
         if not math.isfinite(window_t14_multiplier) or window_t14_multiplier <= 0:
             raise InvalidInputError("window_t14_multiplier must be finite and positive")
-        if flatten_method == "gp-joint" and precession_search:
+        if flatten_method == "gp-joint" and tdv_search:
             # The joint GP is fit against a strictly periodic, fixed-depth transit
             # model, so it absorbs a precessing (changing) depth into the trend.
             # TTV timing refits each mid-time on native flux (see ttv_gp).
             raise InvalidInputError(
                 "flatten_method='gp-joint' cannot be combined with "
-                "precession_search; use a Wotan method such as biweight instead"
+                "tdv_search; use a Wotan method such as biweight instead"
             )
         _check_gp_segment_gap(gp_segment_gap, flatten_method)
         wotan_edge_cutoff, joint_edge_cutoff = _resolve_edge_cutoff(edge_cutoff)
@@ -485,8 +511,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.single_event_search = single_event_search
         self.ttv_search = ttv_search
         self.ttv_window = ttv_window
-        self.precession_search = precession_search
-        self.precession_mode = precession_mode
+        self.tdv_search = tdv_search
+        self.tdv_mode = tdv_mode
         # Optional zero-arg callable polled inside the long TGLC ePSF loop;
         # returning truthy raises InterruptedError so the worker thread
         # actually stops when the GUI Cancel button is clicked.
@@ -622,7 +648,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         self.run_single_event_search()
         self.run_ttv_from_chain()
         self.run_ttv_diagnostics()
-        self.run_precession_search()
+        self.run_tdv_search()
         # if self.fold_lc.primary_key is None:
         #     self.fold_lc.primary_key = ('time',)
         self.savefig = savefig
@@ -1169,10 +1195,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
         return _sort_by_time(lcs.stitch())
 
     def _record_sector_spans(self, lcs):
-        """Keep per-sector time ranges and dilution keywords for the precession search.
+        """Keep per-sector time ranges and dilution keywords for the TDV search.
 
         Bookkeeping only: a collection without usable metadata leaves the spans
-        empty (the precession search then skips) instead of failing the download.
+        empty (the TDV search then skips) instead of failing the download.
         """
         try:
             spans = [sector_span_from_lc(lc) for lc in lcs]
@@ -3166,7 +3192,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, PrecessionMixin):
             if mono is not None:
                 self.companion_images.append(mono)
             self.companion_images.extend(self._save_ttv_figures(fp))
-            self.companion_images.extend(self._save_precession_figure(fp))
+            self.companion_images.extend(self._save_tdv_figure(fp))
 
         h5_file = Path(self.outdir, fp.name + "_tls").with_suffix(".h5")
         if self.savetls:

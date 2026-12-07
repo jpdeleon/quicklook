@@ -12,6 +12,7 @@ from typing import Optional, Tuple
 import typer
 
 from quicklook.exceptions import InvalidInputError
+from quicklook.tdv_compat import merge_deprecated_tdv_options
 
 
 # --- validation helpers (stdlib / typer only) ---
@@ -37,7 +38,7 @@ _FLATTEN_CHOICES = {
 }
 _GP_KERNEL_CHOICES = {"periodic_auto", "periodic", "squared_exp"}
 _PG_CHOICES = {"gls", "ls", "bls"}
-_PRECESSION_MODE_CHOICES = {"auto", "planet", "eb"}
+_TDV_MODE_CHOICES = {"auto", "planet", "eb"}
 
 
 # Wotan/flattening options that have no effect on the joint GP search.
@@ -48,7 +49,7 @@ _GP_JOINT_IGNORED_OPTIONS = (
     "gp_kernel_size",
 )
 # Searches whose signal the strictly periodic joint model absorbs into the GP trend.
-_GP_JOINT_INCOMPATIBLE_SEARCHES = ("precession_search",)
+_GP_JOINT_INCOMPATIBLE_SEARCHES = ("tdv_search", "precession_search")
 
 
 def _check_gp_joint_options(ctx: typer.Context) -> None:
@@ -62,6 +63,26 @@ def _check_gp_joint_options(ctx: typer.Context) -> None:
     if passed:
         flags = ", ".join("--" + key.replace("_", "-") for key in passed)
         raise typer.BadParameter(f"--flatten-method gp-joint does not support: {flags}")
+
+
+def _resolve_tdv_options(
+    tdv_search: bool,
+    tdv_mode: Optional[str],
+    precession_search: bool,
+    precession_mode: Optional[str],
+) -> Tuple[bool, str]:
+    """Apply the deprecated --precession-* aliases (#102) and validate the TDV mode."""
+    try:
+        tdv_search, tdv_mode, used = merge_deprecated_tdv_options(
+            tdv_search, tdv_mode, precession_search, precession_mode
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    for old in used:
+        flag = "--" + old.replace("_", "-")
+        new = flag.replace("precession", "tdv")
+        typer.echo(f"Warning: {flag} is deprecated; use {new} instead.", err=True)
+    return tdv_search, _validate_choice(tdv_mode, _TDV_MODE_CHOICES, "tdv_mode")
 
 
 def _validate_choice(value: str, choices: set[str], name: str) -> str:
@@ -477,19 +498,25 @@ def run(
         "time (default 1, capped at 0.25 P) for large TTVs; capped at 0.45 P, and the "
         "per-transit SNR cut rises with the width to keep false fits rare",
     ),
-    precession_search: bool = typer.Option(
+    tdv_search: bool = typer.Option(
         False,
-        "--precession-search",
+        "--tdv-search",
         help="Fit the transit shape (b, Rp/Rs, T14) per sector and test for a secular "
-        "drift in the impact parameter (nodal precession); needs >=2 stitched sectors "
+        "drift in the impact parameter (a transit duration variation); needs >=2 stitched sectors "
         "(--sector all) spanning >=1 yr",
     ),
-    precession_mode: str = typer.Option(
+    tdv_mode: str = typer.Option(
         "auto",
-        "--precession-mode",
-        help="Precession branch: 'planet' fits b per sector, 'eb' fits the inner-binary "
+        "--tdv-mode",
+        help="TDV branch: 'planet' fits b per sector, 'eb' fits the inner-binary "
         "inclination of an eclipsing binary (give the binary period and primary-eclipse T0, "
         "e.g. via --custom-ephem), 'auto' uses 'eb' when SIMBAD lists an eclipsing binary",
+    ),
+    precession_search: bool = typer.Option(
+        False, "--precession-search", hidden=True, help="Deprecated alias of --tdv-search"
+    ),
+    precession_mode: Optional[str] = typer.Option(
+        None, "--precession-mode", hidden=True, help="Deprecated alias of --tdv-mode"
     ),
 ):
     """Run a quick-look analysis of a TESS lightcurve.
@@ -606,7 +633,12 @@ def run(
         raise typer.BadParameter("--gp-segment-gap requires --flatten-method gp-joint")
     _validate_choice(gp_kernel, _GP_KERNEL_CHOICES, "gp_kernel")
     _validate_choice(pg_method, _PG_CHOICES, "pg_method")
-    precession_mode = _validate_choice(precession_mode, _PRECESSION_MODE_CHOICES, "precession_mode")
+    tdv_search, tdv_mode = _resolve_tdv_options(
+        tdv_search,
+        None if ctx.get_parameter_source("tdv_mode").name == "DEFAULT" else tdv_mode,
+        precession_search,
+        precession_mode,
+    )
 
     if survey not in dss_description:
         valid = ", ".join(dss_description.keys())
@@ -717,8 +749,8 @@ def run(
         single_event_search=single_event_search,
         ttv_search=ttv_search,
         ttv_window=ttv_window,
-        precession_search=precession_search,
-        precession_mode=precession_mode,
+        tdv_search=tdv_search,
+        tdv_mode=tdv_mode,
     )
 
     if each_sector:
