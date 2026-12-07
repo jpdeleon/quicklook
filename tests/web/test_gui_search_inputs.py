@@ -77,6 +77,14 @@ def test_dedup_signature_distinguishes_sector_lists():
 # --- routes ---------------------------------------------------------------------------
 
 
+def test_legacy_web_submission_runs_eb_search(client):
+    form = _form(sector="all", exptime="120", precession_search="on", precession_mode="eb")
+    assert client.post("/submit", data=form).get_json()["ok"]
+    ((_, params),) = client.submitted
+    assert params["tdv_search"] is True
+    assert params["tdv_mode"] == "eb"
+
+
 def test_submit_all_reaches_the_pipeline_as_all(client):
     rv = client.post("/submit", data=_form(sector="all", exptime="120", tdv_search="on"))
     assert rv.get_json()["ok"] is True

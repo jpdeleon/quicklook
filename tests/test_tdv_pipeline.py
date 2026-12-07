@@ -157,6 +157,20 @@ def test_overwrite_removes_stale_tdv_figures(tmp_path):
     assert not trend.exists() and not folds.exists()
 
 
+@pytest.mark.parametrize("overwrite", [True, False])
+def test_legacy_figures_retired_only_on_overwrite(tmp_path, overwrite):
+    stem = tmp_path / "target"
+    legacy = [
+        tmp_path / ("target" + suffix) for suffix in ("_precession.png", "_precession_folds.png")
+    ]
+    for path in legacy:
+        path.touch()
+    disabled = _ql(enabled=False)
+    disabled.overwrite = overwrite
+    assert disabled._save_tdv_figure(stem) == []
+    assert [path.exists() for path in legacy] == [not overwrite] * 2
+
+
 def test_no_figure_without_fits(tmp_path):
     ql = _ql(sde=4.0)
     ql.run_tdv_search()

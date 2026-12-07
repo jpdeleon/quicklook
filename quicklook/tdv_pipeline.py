@@ -321,6 +321,9 @@ class TdvMixin:
 
     def _save_tdv_figure(self, fp) -> list:
         """Save this run's TDV figures and retire stale companions on overwrite."""
+        if getattr(self, "overwrite", False):
+            for suffix in ("_precession.png", "_precession_folds.png"):
+                Path(str(fp) + suffix).unlink(missing_ok=True)
         r = self.tdv_result
         path = Path(str(fp) + TDV_FIGURE_SUFFIX)
         folds_path = Path(str(fp) + TDV_FOLDS_SUFFIX)
