@@ -67,7 +67,7 @@ def _check_gp_joint_options(ctx: typer.Context) -> None:
 
 def _resolve_tdv_options(
     tdv_search: bool,
-    tdv_mode: str,
+    tdv_mode: Optional[str],
     precession_search: bool,
     precession_mode: Optional[str],
 ) -> Tuple[bool, str]:
@@ -634,7 +634,10 @@ def run(
     _validate_choice(gp_kernel, _GP_KERNEL_CHOICES, "gp_kernel")
     _validate_choice(pg_method, _PG_CHOICES, "pg_method")
     tdv_search, tdv_mode = _resolve_tdv_options(
-        tdv_search, tdv_mode, precession_search, precession_mode
+        tdv_search,
+        None if ctx.get_parameter_source("tdv_mode").name == "DEFAULT" else tdv_mode,
+        precession_search,
+        precession_mode,
     )
 
     if survey not in dss_description:

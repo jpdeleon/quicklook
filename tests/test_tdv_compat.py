@@ -107,7 +107,7 @@ def test_from_import_of_old_name_works():
         ((False, "auto", False, None), (False, "auto", ())),
         ((True, "planet", False, None), (True, "planet", ())),
         ((False, "auto", True, None), (True, "auto", ("precession_search",))),
-        ((False, "auto", False, "eb"), (False, "eb", ("precession_mode",))),
+        ((False, None, False, "eb"), (False, "eb", ("precession_mode",))),
         ((True, "eb", True, "eb"), (True, "eb", ("precession_search", "precession_mode"))),
     ],
 )
@@ -155,9 +155,10 @@ def test_cli_precession_mode_alias_maps_to_tdv_mode(monkeypatch):
     assert "--precession-mode is deprecated" in unstyle(result.output)
 
 
-def test_cli_rejects_conflicting_tdv_and_precession_modes(monkeypatch):
+@pytest.mark.parametrize("mode", ["auto", "planet"])
+def test_cli_rejects_conflicting_tdv_and_precession_modes(monkeypatch, mode):
     result, calls = _run_cli(
-        monkeypatch, ["--tdv-mode", "planet", "--precession-mode", "eb", "--save"]
+        monkeypatch, ["--tdv-mode", mode, "--precession-mode", "eb", "--save"]
     )
 
     assert result.exit_code == 2, result.output
@@ -198,13 +199,14 @@ def test_tessquicklook_precession_search_kwarg_warns_and_maps():
             TessQuickLook("TOI-1355", flatten_method="gp-joint", precession_search=True)
 
 
-def test_tessquicklook_rejects_conflicting_modes():
+@pytest.mark.parametrize("mode", ["auto", "planet"])
+def test_tessquicklook_rejects_conflicting_modes(mode):
     from quicklook.exceptions import InvalidInputError
     from quicklook.tql import TessQuickLook
 
     with pytest.warns(DeprecationWarning, match="tdv_mode"):
         with pytest.raises(InvalidInputError, match="conflicts"):
-            TessQuickLook("TOI-1355", tdv_mode="planet", precession_mode="eb")
+            TessQuickLook("TOI-1355", tdv_mode=mode, precession_mode="eb")
 
 
 @pytest.mark.parametrize("prefix", ["tdv_", "precession_"])

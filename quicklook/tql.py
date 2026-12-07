@@ -455,7 +455,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         ttv_search: bool = False,
         ttv_window: float | None = None,
         tdv_search: bool = False,
-        tdv_mode: str = "auto",
+        tdv_mode: str | None = None,
         window_t14_multiplier: float | None = None,
         adaptive: bool = False,
         precession_search: bool | None = None,

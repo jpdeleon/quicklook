@@ -53,6 +53,18 @@ def test_disabled_search_adds_nothing():
     assert "tdv_search" not in ql.tls_results
 
 
+def test_legacy_notebook_reads_result_after_running_search():
+    ql = _ql(enabled=False, spans=[])
+    with pytest.warns(DeprecationWarning):
+        ql.precession_search = True
+        ql.precession_mode = "eb"
+        assert ql.resolve_precession_mode() == "eb"
+        result = ql.run_precession_search()
+        assert result.reason == "single sector"
+        assert ql.precession_result is result
+    assert ql.tls_results["tdv_mode"] == "eb"
+
+
 def test_single_sector_is_skipped_with_reason():
     ql = _ql(spans=[SectorSpan(1, 0.0, 27.0)])
     result = ql.run_tdv_search()

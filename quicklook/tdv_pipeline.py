@@ -13,6 +13,7 @@ sectors are stitched), plus ``TTVMixin._custom_ephemeris``,
 from __future__ import annotations
 
 import re
+import warnings
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -116,6 +117,21 @@ def is_eclipsing_binary_otype(otype: Optional[str]) -> bool:
     return bool(otype) and _EB_OTYPE.search(str(otype)) is not None
 
 
+def _legacy_attribute(old, new):
+    def warn():
+        warnings.warn(f"{old} is deprecated; use {new}", DeprecationWarning, stacklevel=3)
+
+    def get(instance):
+        warn()
+        return getattr(instance, new)
+
+    def set_value(instance, value):
+        warn()
+        setattr(instance, new, value)
+
+    return property(get, set_value)
+
+
 class TdvMixin:
     """Per-sector transit-shape fits and the b(t) trend test."""
 
@@ -129,6 +145,19 @@ class TdvMixin:
     tdv_a_rs_prior: Optional[tuple] = None
     _sector_spans: tuple = ()
     _tdv_ephem: Optional[tuple] = None
+
+    precession_search = _legacy_attribute("precession_search", "tdv_search")
+    precession_mode = _legacy_attribute("precession_mode", "tdv_mode")
+    precession_result = _legacy_attribute("precession_result", "tdv_result")
+    precession_a_rs_prior = _legacy_attribute("precession_a_rs_prior", "tdv_a_rs_prior")
+
+    def run_precession_search(self):
+        warnings.warn("Use run_tdv_search", DeprecationWarning, stacklevel=2)
+        return self.run_tdv_search()
+
+    def resolve_precession_mode(self):
+        warnings.warn("Use resolve_tdv_mode", DeprecationWarning, stacklevel=2)
+        return self.resolve_tdv_mode()
 
     def run_tdv_search(self) -> Optional[AnyTdvResult]:
         """Fit each sector's transit (or eclipse) shape and test for a secular drift.

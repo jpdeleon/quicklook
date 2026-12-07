@@ -39,7 +39,7 @@ def deprecated_module(old: str, new: str, aliases: Mapping[str, str]) -> Callabl
 
 def merge_deprecated_tdv_options(
     tdv_search: bool,
-    tdv_mode: str,
+    tdv_mode: Optional[str],
     precession_search: Optional[bool] = None,
     precession_mode: Optional[str] = None,
 ) -> tuple[bool, str, tuple[str, ...]]:
@@ -55,10 +55,12 @@ def merge_deprecated_tdv_options(
         tdv_search = True
     if precession_mode is not None:
         used.append("precession_mode")
-        if tdv_mode.lower() != DEFAULT_TDV_MODE and tdv_mode.lower() != precession_mode.lower():
+        if tdv_mode is not None and tdv_mode.lower() != precession_mode.lower():
             raise ValueError(
                 f"tdv_mode={tdv_mode!r} conflicts with the deprecated "
                 f"precession_mode={precession_mode!r}; give only tdv_mode"
             )
         tdv_mode = precession_mode
+    if tdv_mode is None:
+        tdv_mode = DEFAULT_TDV_MODE
     return tdv_search, tdv_mode, tuple(used)
