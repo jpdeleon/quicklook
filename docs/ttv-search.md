@@ -11,6 +11,69 @@ QuickLook fits every transit on its own.
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/jpdeleon/quicklook/blob/main/notebook/ttv_search.ipynb) Example notebook: [`notebook/ttv_search.ipynb`](https://github.com/jpdeleon/quicklook/blob/main/notebook/ttv_search.ipynb) runs the TOI-216 and TOI-6109 examples below.
 
 This is step 5 of [issue #42](https://github.com/jpdeleon/quicklook/issues/42).
+For slow changes in transit *shape* instead of timing, see the
+[TDV search](tdv-search.md).
+
+## Causes of TTVs
+
+A transit timing variation (TTV) is a departure of the transit times from a
+linear ephemeris `T0 + n·P`. Agol & Fabrycky (2018, §§2–3) describe these
+mechanisms:
+
+1. **Near-resonant interaction.** Close to a mean-motion resonance, changes in
+   semi-major axis and eccentricity produce a TTV cycle whose period depends on
+   the distance from the resonance. This is the "super-period"
+   `P_TTV = 1 / |j/P2 − k/P1|` (their Eq. 10). For example, a period ratio of
+   1.52, near 3:2, gives a cycle of 38 inner orbits. For a resonance of order
+   above one, the amplitude grows with eccentricity. Examples include
+   Kepler-18 (Cochran et al. 2011) and Kepler-19 (Ballard et al. 2011), whose
+   companion does not transit.
+2. **Libration in resonance.** The largest TTVs come from orbital period
+   changes as a system librates about a mean-motion resonance. The libration
+   period scales with the planet-to-star mass ratio to the −2/3 power.
+   Examples include GJ 876, Kepler-30 (Fabrycky et al. 2012), Kepler-223
+   (Mills et al. 2016) and TOI-216 b/c (Dawson et al. 2021). TOI-216 is the
+   [example](#example) below.
+3. **Chopping.** A smaller variation on the synodic period
+   `P_syn = (1/P1 − 1/P2)⁻¹`, where transits alternate early and late (their
+   §3.1). Chopping breaks the mass–eccentricity degeneracy, so it can give a
+   unique mass.
+4. **Non-resonant perturbations.** Pairs far from resonance still perturb each
+   other's transit times. Their Eq. 7 gives the general sum over perturbers,
+   valid when the mass ratios are small and no pair is in resonance.
+5. **Moving target.** When the inner body is very massive, as in a
+   circumbinary system, the star's reflex motion shifts the transits.
+   Kepler-16 (Doyle et al. 2011) shows a TTV of about 8 days on a 225-day
+   orbit.
+6. **Tides from a distant body.** A distant companion's tide changes the inner
+   orbit's period slightly, so the transit times vary over the companion's
+   orbit. Examples are Kepler-419 (Dawson et al. 2014; period ratio 9.7) and
+   TOI-4562 b, whose companion has a period of about 3990 d.
+
+TTVs can also reveal a planet that does not transit, such as Kepler-46
+(Nesvorný et al. 2012) and KOI-142 (Nesvorný et al. 2013). In two-planet
+systems, TTVs give the perturber's mass relative to the star. For near-resonant
+pairs, the mass and eccentricity are degenerate. When both planets transit,
+their TTVs anti-correlate: `δt2 = −δt1 (m1/m2)(P2/P1)^(2/3)` (their Eq. 9).
+
+### What the test can tell apart
+
+The search times each transit and tests the O−C against a linear ephemeris
+(see [How it works](#how-it-works)). It flags a TTV but does not fit a
+dynamical model, so it gives neither the cause nor a perturber mass. The table
+shows how each cause appears:
+
+| Cause | How it appears in the search |
+|-------|------------------------------|
+| Near-resonant super-period | A smooth O−C trend or sinusoid. If the baseline is much shorter than `P_TTV`, the linear fit absorbs most of the variation into a slightly wrong period, and the detection loses power. Stitch sectors years apart to cover more of the cycle (see cycle-count ambiguity in step 6). |
+| Libration in resonance | Large O−C, which can exceed the default ±1-duration window. Use `--ttv-window` (see [Large TTVs](#large-ttvs)). |
+| Chopping | A small alternating pattern on the synodic period. It is often below the per-transit timing precision of TESS. |
+| Moving target (circumbinary) | Shifts of many transit durations that change from transit to transit. Widen the window with `--ttv-window`. The transit duration also varies, which this search stores but does not test. |
+| Tides from a distant body | A slow O−C variation over the companion's orbit. It is detectable only when the baseline covers a good part of that orbit. |
+| Non-transiting perturber | A flagged TTV with no second transit signal. Identifying or weighing the perturber needs a dynamical fit outside Quicklook. |
+
+Starspot crossings and rotation aliases can mimic TTVs on active stars. The
+vetting in step 4 rejects them.
 
 ## How it works
 
@@ -467,3 +530,8 @@ ql run --name TOI-6109 --sectors 18,58,85 --exptime 120 --flatten-method gp-join
 ```
 
 ![TOI-6109 c recovered as the third iterative candidate with --edge-cutoff 0.25](img/ttv-gp-toi6109-edge-cutoff-c.png)
+
+## References
+
+- Agol & Fabrycky (2018), transit timing and duration variations (review, Handbook of Exoplanets), arXiv:1706.09849
+- Examples of each cause, as cited there: Cochran et al. (2011), Kepler-18; Ballard et al. (2011), Kepler-19; Fabrycky et al. (2012), Kepler-30; Mills et al. (2016), Kepler-223; Dawson et al. (2021), TOI-216; Doyle et al. (2011), Kepler-16; Dawson et al. (2014), Kepler-419; Nesvorný et al. (2012), Kepler-46; Nesvorný et al. (2013), KOI-142
