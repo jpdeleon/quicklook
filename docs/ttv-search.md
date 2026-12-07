@@ -333,7 +333,7 @@ These fields are added to `*_tls.h5`:
 |-------|-------------|
 | `ttv_search` | `True` |
 | `ttv_source` | `tls`, `chain`, or empty if nothing was timed |
-| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias, median per-transit S/N ≥ 10) |
+| `ttv_detected` | TTVs significant by both p-values **and** passing the vetting (period match, no rotation alias, median per-transit S/N ≥ 10, and with `--ttv-null` the empirical null) |
 | `ttv_detected_raw` | TTVs significant by both p-values, before vetting |
 | `ttv_beta` | Red-noise factor applied to every `ttv_tc_errs` (≥ 1) |
 | `ttv_anomaly_snrs`, `ttv_n_anomalous` | Per-transit in-transit residual bump (σ) and the number ≥ 4σ |
@@ -350,9 +350,56 @@ These fields are added to `*_tls.h5`:
 | `ttv_n_cycle_solutions`, `ttv_alt_periods` | Number of cycle-count solutions and the periods of the alternatives |
 | `ttv_n_unfitted`, `ttv_unfitted_epochs` | Covered epochs whose fit failed, masked over their whole timing window (set with `--iterative`) |
 | `n_fitted_transits`, `n_unfitted_transits` | Per iterative candidate: transits masked at fitted times, and unfitted epochs masked over their window |
+| `ttv_oc_slope_rho`, `ttv_oc_slope_p`, `ttv_oc_curvature_rho`, `ttv_oc_curvature_p` | Spearman correlation of the O−C with the out-of-transit raw-flux slope and curvature at each transit |
+| `ttv_oc_rotation_p` | F-test p-value for O−C following a sinusoid in the rotation phase (NaN without a rotation period) |
+| `ttv_null_ran` | True if `--ttv-null` ran (only on a raw detection) |
+| `ttv_null_statistic` | The real test statistic: the larger of `ttv_pvalue` and `ttv_pvalue_robust` |
+| `ttv_null_fap`, `ttv_null_n_injections`, `ttv_null_n_requested` | Empirical false-alarm probability (1 + k)/(1 + n), usable injections, injections requested |
+| `ttv_null_injection_statistics`, `ttv_null_injection_reaches` | Statistic of each injection (NaN if < 3 timed), and whether any is as significant as the real one |
+| `ttv_null_control_phases`, `ttv_null_control_statistics`, `ttv_null_control_fires` | Off-phase controls, their statistics, and whether any passes the 1e-3 threshold |
 
 The GUI's TLS summary page shows `TTV [min]` (red when detected) and `p_TTV`
 columns, which can be sorted and filtered.
+
+## Empirical null for active stars
+
+On spotted young stars the timing errors are too small even after β or the
+gp-joint covariance, and the χ² test rejects a linear ephemeris for windows
+that hold no transit at all. In a per-sector gp-joint search of young cluster
+members, the test fired on 26 of 154 sectors of known young hosts, and
+windows shifted half a period from the transit gave p-values down to 1e-135.
+
+`--ttv-null N` builds a null from the light curve itself when the raw test
+fires:
+
+1. The real timing windows (±δ plus half a duration) are cut out.
+2. **Off-phase controls**: the same timing at the found period, shifted by
+   0.25, 0.5 and 0.75 in phase. There is no transit there. A control that
+   passes the threshold means the test fires on variability.
+3. **Injections**: N constant-period transits with the fitted depth and
+   duration, at random phases far enough from the cut windows. They have no
+   TTV by construction. The empirical false-alarm probability is
+   (1 + k)/(1 + n), where k of the n usable injections are at least as
+   significant as the real signal. Its smallest value is 1/(n + 1).
+
+The timing method is the real one: gp-joint reuses the rotation covariance
+learned for the real fit (learned once), and the trapezoid fits reuse the
+real β. The injections use a fixed random seed, so reruns are identical.
+
+When the null ran, the detection is also rejected if the O−C rank-correlates
+with the out-of-transit flux slope (p < 0.01), the signature of spot-driven
+shifts (Holczer et al. 2015), or follows the rotation phase (F-test p < 0.01).
+These diagnostics are saved for every timed target but change the verdict only
+with `--ttv-null`.
+
+```
+ql run --name TOI-580 --sector 34 --flatten-method gp-joint --ttv-search --ttv-null 20 --save
+```
+
+Limits: random-phase injections do not test variability locked to the transit
+phase (an orbital period near a multiple of the rotation period; see
+`ttv_rotation_alias`). Each control and injection costs one timing fit, so N = 20 adds 23 fits to the
+TTV step; it runs only for raw detections.
 
 ## Validation on young planets
 

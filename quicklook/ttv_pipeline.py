@@ -41,6 +41,16 @@ from quicklook.ttv import (
 )
 from quicklook.qats import QATS_FIT_FRACTION, covered_epoch_count, qats
 from quicklook.ttv_local import LocalTTVResult, run_local_ttv
+from quicklook.ttv_null import (
+    ROTATION_PVALUE_MAX,
+    SLOPE_PVALUE_MAX,
+    NullResult,
+    empirical_null,
+    local_slopes,
+    null_statistic,
+    oc_rank_correlation,
+    rotation_phase_pvalue,
+)
 
 MINUTES_PER_DAY = 1440.0
 TTV_FIGURE_SUFFIX = "_ttv.png"
@@ -54,6 +64,8 @@ ROTATION_ALIAS_HARMONICS = (1, 2, 3, 1 / 2, 1 / 3)
 # transits wander and their quoted errors undershoot the scatter 4-10x. In the 392-TOI
 # batch 58 of 69 detections lie below it (TOI-2339.01 at 5.3, TOI-3970.01 at 4.3).
 TTV_DETECTION_SNR_MIN = 10.0
+NULL_SEED = 105  # fixed so a rerun of --ttv-null gives the same injections
+SLOPE_WINDOW_DURATIONS = 2.5  # local-slope window beyond +-delta, as in the gp-joint fit
 _TTV_SOURCE_LABELS = {
     "tls": "TLS",
     "chain": "chained single events",
@@ -95,6 +107,11 @@ class TTVMixin:
     _ttv_lc: Optional[tuple] = None  # (time, flux) the times were fitted on
     ttv_local: Optional[LocalTTVResult] = None
     ttv_injections: int = 10
+    ttv_null_injections: int = 0  # --ttv-null: injections for the empirical null; 0 = off
+    ttv_null: Optional[NullResult] = None
+    ttv_oc_slope: tuple = (np.nan, np.nan)  # Spearman (rho, p) of O-C vs local flux slope
+    ttv_oc_curvature: tuple = (np.nan, np.nan)
+    ttv_oc_rotation_p: float = np.nan
 
     # --- search -------------------------------------------------------------
 
@@ -176,11 +193,11 @@ class TTVMixin:
         self._ttv_input_ephem = (period, t0, duration)
         self.ttv_delta = default_delta(period, duration, getattr(self, "ttv_window", None))
         self.ttv_snr_min = snr_threshold(self.ttv_delta, duration)
+        flat_time, flat_flux = time, flux
         if getattr(self, "flatten_method", None) == "gp-joint":
             from quicklook.ttv_gp import fit_gp_times
 
             lc = self.raw_lc
-            exposure = getattr(self, "exptime", None)
             self.ttv_times, detrended = fit_gp_times(
                 lc.time.value,
                 lc.flux.value,
@@ -189,7 +206,7 @@ class TTVMixin:
                 t0,
                 duration,
                 self.ttv_delta,
-                exposure / 86400 if exposure else None,
+                self._exposure_days(),
             )
             if detrended is not None:  # else plot the flattened curve passed in
                 time, flux = detrended
@@ -200,6 +217,8 @@ class TTVMixin:
             self.ttv_times = inflate_errors(times, self.ttv_beta)
         self.ttv_stats = ttv_statistics(self.ttv_times)
         self.ttv_source = source
+        self.ttv_null = self._run_null(flat_time, flat_flux, period, t0, duration)
+        self._measure_oc_slopes(duration)
         self._ttv_lc = (np.asarray(time), np.asarray(flux))
         self.ttv_qats = self._run_qats_fallback(time, flux, period, t0, duration)
         self.ttv_anomaly_snrs, self.ttv_anomalous_epochs = anomalous_epochs(
@@ -212,6 +231,135 @@ class TTVMixin:
         if self.verbose:
             self._log_ttv_results()
         return self.ttv_stats
+
+    def _exposure_days(self):
+        exposure = getattr(self, "exptime", None)
+        return exposure / 86400 if exposure else None
+
+    # --- empirical null (--ttv-null) -------------------------------------------------
+
+    def _null_timer(self, time, flux, period, t0, duration):
+        """``(timer, (time, flux, error))`` for ``empirical_null``; ``(None, None)`` if unusable.
+
+        The timer repeats the real fit: gp-joint on the raw flux with the rotation
+        covariance held fixed, otherwise trapezoid fits on the flattened flux with
+        the errors inflated by the real fit's red-noise beta.
+        """
+        if getattr(self, "flatten_method", None) == "gp-joint":
+            from quicklook.ttv_gp import make_gp_timer
+
+            lc = self.raw_lc
+            made = make_gp_timer(
+                lc.time.value,
+                lc.flux.value,
+                lc.flux_err.value,
+                period,
+                t0,
+                duration,
+                self.ttv_delta,
+                self._exposure_days(),
+            )
+            return (None, None) if made is None else made
+        beta, delta = self.ttv_beta, self.ttv_delta
+
+        def timer(t, f, e, p, t0_new):
+            return inflate_errors(fit_transit_times(t, f, p, t0_new, duration, delta), beta)
+
+        return timer, (np.asarray(time, float), np.asarray(flux, float), None)
+
+    def _run_null(self, time, flux, period, t0, duration) -> Optional[NullResult]:
+        """Off-phase controls and constant-period injections for a raw detection.
+
+        Runs with ``--ttv-null N`` (N injections) and only when the analytic
+        test fired: on active stars that p-value is not calibrated (#105).
+        """
+        n = int(getattr(self, "ttv_null_injections", 0) or 0)
+        if n <= 0 or self.ttv_stats is None or not self.ttv_stats.detected:
+            return None
+        timer, arrays = self._null_timer(time, flux, period, t0, duration)
+        if timer is None:
+            logger.warning("TTV null: no usable light curve for the controls; skipped.")
+            return None
+        depth = float(np.median([tt.depth for tt in self.ttv_times]))
+        fitted_duration = float(np.median([tt.duration for tt in self.ttv_times]))
+        null = empirical_null(
+            *arrays,
+            period,
+            t0,
+            fitted_duration,
+            depth,
+            self.ttv_delta,
+            null_statistic(self.ttv_times),
+            timer,
+            n_injections=n,
+            rng=np.random.default_rng(NULL_SEED),
+        )
+        if self.verbose:
+            controls = ", ".join(f"{s:.2g}" for s in null.control_statistics)
+            logger.info(
+                f"TTV null: empirical FAP {null.fap:.2g} from {null.n_injections}/{n} "
+                f"injections; off-phase control p-values [{controls}]"
+            )
+        return null
+
+    def _measure_oc_slopes(self, duration):
+        """Rank correlation of the O-C with the raw flux slope and curvature at each transit."""
+        self.ttv_oc_slope = self.ttv_oc_curvature = (np.nan, np.nan)
+        stats, lc = self.ttv_stats, getattr(self, "raw_lc", None)
+        if stats is None or stats.ephemeris is None or lc is None:
+            return
+        time = np.asarray(lc.time.value, dtype=float)
+        flux = np.asarray(lc.flux.value, dtype=float)
+        flux = flux / np.nanmedian(flux)
+        half = self.ttv_delta + SLOPE_WINDOW_DURATIONS * duration
+        slope, curvature = local_slopes(time, flux, self.ttv_times, duration, half)
+        self.ttv_oc_slope = oc_rank_correlation(stats.oc, slope)
+        self.ttv_oc_curvature = oc_rank_correlation(stats.oc, curvature)
+
+    def _null_rejections(self) -> list:
+        """Reasons to reject a raw detection from ``--ttv-null``; empty when it did not run."""
+        null = self.ttv_null
+        if null is None:
+            return []
+        reasons = []
+        if null.control_fires:
+            reasons.append("an off-phase control also rejects a linear ephemeris")
+        if null.injection_reaches:
+            reasons.append(
+                "an injected constant-period signal is as significant "
+                f"(empirical FAP {null.fap:.2g})"
+            )
+        rho, p = self.ttv_oc_slope
+        if np.isfinite(p) and p < SLOPE_PVALUE_MAX:
+            reasons.append(f"O-C follows the local flux slope (rho {rho:+.2f}, p {p:.2g})")
+        rot_p = self.ttv_oc_rotation_p
+        if np.isfinite(rot_p) and rot_p < ROTATION_PVALUE_MAX:
+            reasons.append(f"O-C follows the rotation phase (p {rot_p:.2g})")
+        return reasons
+
+    def _null_values(self) -> dict:
+        null = self.ttv_null
+        values = {
+            "ttv_null_ran": null is not None,
+            "ttv_oc_slope_rho": float(self.ttv_oc_slope[0]),
+            "ttv_oc_slope_p": float(self.ttv_oc_slope[1]),
+            "ttv_oc_curvature_rho": float(self.ttv_oc_curvature[0]),
+            "ttv_oc_curvature_p": float(self.ttv_oc_curvature[1]),
+        }
+        if null is None:
+            return values
+        values.update(
+            ttv_null_statistic=float(null.statistic),
+            ttv_null_fap=float(null.fap),
+            ttv_null_n_injections=null.n_injections,
+            ttv_null_n_requested=int(null.n_requested),
+            ttv_null_injection_statistics=np.asarray(null.injection_statistics, dtype=float),
+            ttv_null_injection_reaches=null.injection_reaches,
+            ttv_null_control_phases=np.asarray(null.control_phases, dtype=float),
+            ttv_null_control_statistics=np.asarray(null.control_statistics, dtype=float),
+            ttv_null_control_fires=null.control_fires,
+        )
+        return values
 
     def _run_qats_fallback(self, time, flux, period, t0, duration):
         """QATS when per-transit fits time fewer than half of the covered transits.
@@ -302,12 +450,15 @@ class TTVMixin:
                     for n in ROTATION_ALIAS_HARMONICS
                 )
         self.ttv_spot_crossing = self._spot_crossing_drives_ttv() if raw else None
+        self.ttv_oc_rotation_p = self._oc_rotation_pvalue()
+        null_reasons = self._null_rejections() if raw else []
         vetted = (
             raw
             and self.ttv_period_match is not False
             and not self.ttv_rotation_alias
             and not low_snr
             and not self.ttv_spot_crossing
+            and not null_reasons
         )
         for key, val in (
             ("ttv_detected_raw", raw),
@@ -317,6 +468,7 @@ class TTVMixin:
             ("ttv_low_snr", low_snr),
             ("ttv_snr_median", snr_median),
             ("ttv_spot_crossing", self.ttv_spot_crossing),
+            ("ttv_oc_rotation_p", float(self.ttv_oc_rotation_p)),
         ):
             self.tls_results[key] = val
         if raw and not vetted:
@@ -334,8 +486,20 @@ class TTVMixin:
                 reasons.append(
                     f"median per-transit S/N {snr_median:.1f} is below {TTV_DETECTION_SNR_MIN:g}"
                 )
+            reasons.extend(null_reasons)
             logger.info(f"TTV vetting: detection rejected ({'; '.join(reasons)}).")
         return vetted
+
+    def _oc_rotation_pvalue(self) -> float:
+        """F-test p-value of the O-C against the rotation phase; NaN without Prot or O-C."""
+        stats, prot = self.ttv_stats, self._rotation_period()
+        oc = getattr(stats, "oc", None)
+        if oc is None or getattr(stats, "ephemeris", None) is None or prot is None:
+            return np.nan
+        tcs = np.array([tt.tc for tt in self.ttv_times], dtype=float)
+        if tcs.size != len(oc):
+            return np.nan
+        return rotation_phase_pvalue(tcs, oc, stats.oc_err, prot)
 
     def _spot_crossing_drives_ttv(self) -> bool | None:
         """True if dropping transits with in-transit anomalies removes the TTV.
@@ -511,6 +675,7 @@ class TTVMixin:
             "ttv_snr_min": float(self.ttv_snr_min),
             "ttv_beta": float(self.ttv_beta),
             **self._qats_values(),
+            **self._null_values(),
             "ttv_anomaly_snrs": np.asarray(self.ttv_anomaly_snrs, dtype=float),
             "ttv_n_anomalous": len(self.ttv_anomalous_epochs),
             "ttv_oc": np.asarray(stats.oc if stats else [], dtype=float),

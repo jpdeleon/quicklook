@@ -454,6 +454,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         single_event_search: bool = False,
         ttv_search: bool = False,
         ttv_window: float | None = None,
+        ttv_null_injections: int = 0,
         tdv_search: bool = False,
         tdv_mode: str | None = None,
         window_t14_multiplier: float | None = None,
@@ -511,6 +512,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         self.single_event_search = single_event_search
         self.ttv_search = ttv_search
         self.ttv_window = ttv_window
+        self.ttv_null_injections = int(ttv_null_injections)
         self.tdv_search = tdv_search
         self.tdv_mode = tdv_mode
         # Optional zero-arg callable polled inside the long TGLC ePSF loop;
