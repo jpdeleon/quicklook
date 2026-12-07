@@ -157,9 +157,7 @@ def test_cli_precession_mode_alias_maps_to_tdv_mode(monkeypatch):
 
 @pytest.mark.parametrize("mode", ["auto", "planet"])
 def test_cli_rejects_conflicting_tdv_and_precession_modes(monkeypatch, mode):
-    result, calls = _run_cli(
-        monkeypatch, ["--tdv-mode", mode, "--precession-mode", "eb", "--save"]
-    )
+    result, calls = _run_cli(monkeypatch, ["--tdv-mode", mode, "--precession-mode", "eb", "--save"])
 
     assert result.exit_code == 2, result.output
     assert not calls
