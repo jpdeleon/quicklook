@@ -168,9 +168,11 @@ def test_rotation_phase_pvalue_is_recorded_when_prot_is_known():
 
 @pytest.mark.unit
 def test_cli_exposes_the_option():
+    from click import unstyle
     from typer.testing import CliRunner
 
     from quicklook.cli.app import app
 
     out = CliRunner().invoke(app, ["run", "--help"], env={"COLUMNS": "200"})
-    assert "--ttv-null" in out.output
+    assert out.exit_code == 0
+    assert "--ttv-null" in unstyle(out.output)  # CI forces colour codes into the help
