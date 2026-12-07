@@ -498,6 +498,16 @@ def run(
         "time (default 1, capped at 0.25 P) for large TTVs; capped at 0.45 P, and the "
         "per-transit SNR cut rises with the width to keep false fits rare",
     ),
+    ttv_null: int = typer.Option(
+        0,
+        "--ttv-null",
+        min=0,
+        help="With --ttv-search, vet a TTV detection against an empirical null: time the "
+        "light curve at the found period shifted 0.25/0.5/0.75 in phase, and N injected "
+        "constant-period transits away from the real ones (0 = off; ~20 is typical). "
+        "Rejects the detection if a control or an injection is as significant, or if the "
+        "O-C follows the local flux slope or the rotation phase",
+    ),
     tdv_search: bool = typer.Option(
         False,
         "--tdv-search",
@@ -749,6 +759,7 @@ def run(
         single_event_search=single_event_search,
         ttv_search=ttv_search,
         ttv_window=ttv_window,
+        ttv_null_injections=ttv_null,
         tdv_search=tdv_search,
         tdv_mode=tdv_mode,
     )

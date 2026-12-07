@@ -83,6 +83,45 @@ def test_epochs_rejected_after_the_fit_are_refit_without(monkeypatch):
     assert abs(times[0].depth - 3e-3) < 3e-4
 
 
+def test_reusable_timer_matches_fit_gp_times():
+    shifts = 0.01 * np.sin(np.arange(8))
+    t, f, e = _synthetic(shifts)
+    times, _ = fit_gp_times(t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE)
+
+    made = ttv_gp.make_gp_timer(t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE)
+    assert made is not None
+    timer, (tp, fp, ep) = made
+    again = timer(tp, fp, ep, SYN_PERIOD, SYN_T0)
+
+    assert [m.epoch for m in again] == [m.epoch for m in times]
+    np.testing.assert_allclose([m.tc for m in again], [m.tc for m in times], rtol=0, atol=1e-9)
+    np.testing.assert_allclose([m.tc_err for m in again], [m.tc_err for m in times], rtol=1e-6)
+
+
+def test_reusable_timer_fits_the_rotation_covariance_once(monkeypatch):
+    calls = []
+    real = ttv_gp.RotationBaseline.fit
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ttv_gp.RotationBaseline, "fit", counting)
+    t, f, e = _synthetic(np.zeros(8))
+    timer, (tp, fp, ep) = ttv_gp.make_gp_timer(
+        t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE
+    )
+    for phase in (0.25, 0.5):
+        timer(tp, fp, ep, SYN_PERIOD, SYN_T0 + phase * SYN_PERIOD)
+
+    assert len(calls) == 1
+
+
+def test_reusable_timer_needs_enough_cadences():
+    t = np.arange(5.0)
+    assert ttv_gp.make_gp_timer(t, np.ones(5), np.full(5, 1e-3), 3.0, 1.0, 0.1, 0.1, None) is None
+
+
 def test_too_few_cadences_return_no_plot_flux():
     t = np.arange(5.0)
     assert fit_gp_times(t, np.ones(5), np.full(5, 1e-3), 3.0, 1.0, 0.1, 0.1, None) == ((), None)

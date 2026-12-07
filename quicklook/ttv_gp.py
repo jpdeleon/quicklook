@@ -211,21 +211,18 @@ def _timing_variances(windows, cost, baseline, depth, width, shifts):
     return [var + cross @ shape_cov @ cross for cross, var in blocks]
 
 
-def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
-    """Fit one depth and duration and a time per epoch; return times and plotting flux.
+def _learn_baseline(time, flux, error, period, t0, duration, delta, exposure):
+    """Prepared arrays, exposure and the rotation GP learned outside the timing windows.
 
-    Timing uncertainties are the marginal Laplace errors of the joint shape/time
-    fit, conditional on the rotation hyperparameters learned outside possible transits.
-    The plotting flux is ``(time, detrended flux)``, or None when no GP trend
-    was fitted; failures that leave no timings are logged as warnings.
+    Returns ``(time, flux, error, exposure, baseline)``, or None (logged) when too
+    few cadences are usable or lie outside the +-delta windows.
     """
     time, flux, error = _prepare(time, flux, error)
     if len(time) < _MIN_POINTS:
         logger.warning(f"GP timing: only {len(time)} usable cadences; no transits timed.")
-        return (), None
-    cadence = np.median(np.diff(time))
+        return None
     if exposure is None or not np.isfinite(exposure) or exposure <= 0:
-        exposure = cadence
+        exposure = np.median(np.diff(time))
     epoch = np.rint((time - t0) / period).astype(int)
     phase = time - (t0 + epoch * period)
     outside = abs(phase) > delta + (duration + exposure) / 2
@@ -234,8 +231,18 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
             f"GP timing: only {int(outside.sum())} cadences outside the +-{delta:.3f} d "
             "timing windows to learn the rotation covariance; no transits timed."
         )
-        return (), None
+        return None
     baseline, _ = RotationBaseline.fit(time, flux, error, use=outside, use_threads=1)
+    return time, flux, error, exposure, baseline
+
+
+def _time_epochs(time, flux, error, period, t0, duration, delta, exposure, baseline):
+    """Shared-shape timing of every covered epoch with a fixed rotation covariance.
+
+    Returns a tuple of accepted ``TransitTime``, or None when no epoch reaches
+    the seed S/N or the shared-shape fit fails.
+    """
+    cadence = np.median(np.diff(time))
     depth_scale = np.median(error)
     limit = delta / duration
     threshold = snr_threshold(delta, duration)
@@ -263,6 +270,7 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
             out.append(TransitTime(int(w.epoch), tc, tc_err, dur, depth, snr) if accepted else None)
         return out
 
+    epoch = np.rint((time - t0) / period).astype(int)
     centers = [(n, t0 + n * period) for n in np.unique(epoch)]
     half = _window_half(delta, duration, period)
     windows, guesses = [], []
@@ -273,14 +281,14 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
             guesses.append(best)
     if not windows:
         logger.debug(f"GP timing: no epoch reached the seed SNR of {threshold:.2f}.")
-        return (), None
+        return None
 
     _, depths, shifts = np.array(guesses).T
     depth_scale *= np.median(depths)  # keep both shape parameters near unity
     solution, reason = _solve(windows, cost, baseline, np.r_[1.0, 1.0, shifts], limit)
     if solution is None:
         logger.warning(f"GP timing: {reason}; no transits timed.")
-        return (), None
+        return None
     measured = measure(windows, solution)
     keep = np.array([m is not None for m in measured])
     if 0 < keep.sum() < len(windows):
@@ -295,10 +303,51 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
             )
         else:
             measured = measure(kept, refit)
-    times = tuple(m for m in measured if m is not None)
+    return tuple(m for m in measured if m is not None)
+
+
+def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
+    """Fit one depth and duration and a time per epoch; return times and plotting flux.
+
+    Timing uncertainties are the marginal Laplace errors of the joint shape/time
+    fit, conditional on the rotation hyperparameters learned outside possible transits.
+    The plotting flux is ``(time, detrended flux)``, or None when no GP trend
+    was fitted; failures that leave no timings are logged as warnings.
+    """
+    learned = _learn_baseline(time, flux, error, period, t0, duration, delta, exposure)
+    if learned is None:
+        return (), None
+    time, flux, error, exposure, baseline = learned
+    times = _time_epochs(time, flux, error, period, t0, duration, delta, exposure, baseline)
+    if times is None:
+        return (), None
+    epoch = np.rint((time - t0) / period).astype(int)
     signal = np.zeros_like(flux)
     for m in times:
         sel = epoch == m.epoch
         signal[sel] = m.depth * integrated_trapezoid(time[sel], m.tc, m.duration, exposure)
     trend = baseline.trend(time, flux + signal, error, threads=1)
     return times, (time, flux - trend + 1)
+
+
+def make_gp_timer(time, flux, error, period, t0, duration, delta, exposure):
+    """A reusable gp-joint ``Timer`` for ``ttv_null``, with the rotation GP learned once.
+
+    The rotation covariance is learned outside the real ephemeris's timing
+    windows, as in ``fit_gp_times``, and then held fixed while the timer is
+    called at shifted epochs or on injected flux. Returns ``(timer, (time,
+    flux, error))`` with the prepared arrays to pass to it, or None when
+    ``fit_gp_times`` would time nothing for lack of cadences.
+    """
+    learned = _learn_baseline(time, flux, error, period, t0, duration, delta, exposure)
+    if learned is None:
+        return None
+    time, flux, error, exposure, baseline = learned
+
+    def timer(t, f, e, p, t0_new):
+        if len(t) < _MIN_POINTS:
+            return ()
+        times = _time_epochs(t, f, e, p, t0_new, duration, delta, exposure, baseline)
+        return times or ()
+
+    return timer, (time, flux, error)
