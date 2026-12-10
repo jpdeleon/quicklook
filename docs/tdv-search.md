@@ -76,7 +76,8 @@ ql run --name TOI-1355 --sector all --exptime 120 --tdv-search --save
 
 In the GUI: Sector `all` (or a list such as `57,58,77-84`), Exposure Time
 `120`, tick **TDV search** under Period Search, and Run. The
-`*_tdv.png` figure is shown under the quicklook figure. With Period
+`*_tdv.png` figure is shown under the quicklook figure, followed by
+`*_tdv_folds.png` for a candidate. With Period
 Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below:
 
 ![TOI-1355 TDV run in the GUI](img/ql-gui-precession-result.png)
