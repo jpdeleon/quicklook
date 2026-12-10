@@ -1,4 +1,12 @@
-"""Offline GUI interaction tests. Install playwright and run playwright install chromium."""
+"""Offline GUI interaction tests.
+
+They need the gui-test extra and a Chromium build:
+
+    uv sync --extra gui --extra gui-test
+    uv run playwright install chromium
+
+Without playwright installed the whole module is skipped.
+"""
 
 from urllib.parse import urlsplit
 
@@ -62,6 +70,9 @@ def test_cancel_recovery(page, accepted):
     if not accepted:
         retry = page.get_by_role("button", name="Retry cancellation")
         pw.expect(retry).to_be_visible()
+        # The job is still running, so the bar must not fall back to "queued".
+        pw.expect(page.locator("#statusBar")).to_have_class("status-bar running")
+        pw.expect(page.locator("#statusSpinner")).to_be_visible()
         assert page.evaluate("sessionStorage.getItem('ql-active-target')") == "A"
         page.unroute("**/cancel/A")
         retry.click()
@@ -98,6 +109,24 @@ def test_gallery_keyboard(page, tmp_path):
     pw.expect(opener).to_be_focused()
 
 
+@pytest.mark.parametrize("via_viewer", [True, False], ids=["viewer", "card"])
+def test_gallery_delete_keeps_focus(page, tmp_path, via_viewer):
+    for name in ("A.png", "B.png"):
+        (tmp_path / name).touch()
+    page.on("dialog", lambda dialog: dialog.accept())  # confirm() before delete
+    page.goto("http://quicklook.test/gallery")
+    if via_viewer:
+        page.get_by_role("button", name="Open A.png").press("Enter")
+        page.get_by_role("dialog", name="A.png").get_by_role("button", name="Delete").click()
+    else:
+        delete = page.get_by_role("button", name="Delete A.png")
+        delete.focus()
+        delete.press("Enter")
+    pw.expect(page.get_by_role("button", name="Open A.png")).to_have_count(0)
+    pw.expect(page.get_by_role("button", name="Open B.png")).to_be_focused()
+    assert not (tmp_path / "A.png").exists()
+
+
 def test_summary_keyboard(page, tmp_path):
     for name, sde in [("A", 10), ("B", 20)]:
         h5io.save(tmp_path / f"{name}_s12_pdcsap_sc_tls.h5", {"SDE": sde, "period": 2.5})
@@ -109,5 +138,5 @@ def test_summary_keyboard(page, tmp_path):
         sort.press("Enter")
         pw.expect(header).to_have_attribute("aria-sort", direction)
         pw.expect(first_target).to_have_text(f"{target}_s12_pdcsap_sc_tls")
-    page.get_by_role("textbox", name="Filter by orbital period (days)").fill(">3")
+    page.get_by_role("textbox", name="Filter by Porb [d]").fill(">3")
     pw.expect(page.locator("#tlsTable tbody tr:visible")).to_have_count(0)

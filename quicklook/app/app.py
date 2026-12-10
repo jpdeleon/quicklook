@@ -704,9 +704,7 @@ def batch_submit():
         with jobs_lock:
             if name in jobs and jobs[name]["status"] not in ("done", "error", "cancelled"):
                 skipped.append(name)
-                skip_details.append(
-                    {"target": raw_name, "reason": f"Already {jobs[name]['status']}"}
-                )
+                skip_details.append({"target": name, "reason": f"Already {jobs[name]['status']}"})
                 continue
         _submit_job(name, dict(params_template))
         submitted.append(name)

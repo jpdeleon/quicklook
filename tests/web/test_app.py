@@ -89,6 +89,19 @@ def test_batch_submit_skips_bad_name_without_dropping_the_batch(submit_client):
     assert body["skip_details"] == [{"target": "../evil", "reason": "Invalid target name"}]
 
 
+def test_batch_submit_reports_busy_target_by_its_sanitized_name(submit_client, monkeypatch):
+    """A busy target is listed under the same name in skipped and skip_details."""
+    from collections import OrderedDict
+
+    from quicklook.app import app as gui
+
+    monkeypatch.setattr(gui, "jobs", OrderedDict({"TOI-1234": {"status": "running"}}))
+    rv = submit_client.post("/batch-submit", json={"targets": ["TOI 1234"], "params": {}})
+    body = rv.get_json()
+    assert body["skipped"] == ["TOI-1234"]
+    assert body["skip_details"] == [{"target": "TOI-1234", "reason": "Already running"}]
+
+
 # --- persisted job-log retrieval -------------------------------------------
 #
 # The live WebSocket (/ws/<target>) only streams jobs still present in the

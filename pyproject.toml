@@ -76,6 +76,9 @@ notebooks = [
     "jupyter",
     "nbconvert"
 ]
+gui-test = [
+    "playwright>=1.48",
+]
 
 [tool.uv.sources]
 gputls = { git = "https://github.com/jpdeleon/GTLS.git" }

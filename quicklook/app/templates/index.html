@@ -1211,7 +1211,10 @@ logToggle.addEventListener('click', () => {
 /* =========================================================================
    Status & progress helpers
    ========================================================================= */
+let currentStatus = {state: 'idle', message: ''};
+
 function setStatus(state, message) {
+  currentStatus = {state, message};
   statusBar.className = 'status-bar ' + state;
   // Spin only while the job is actively executing.
   statusSpinner.style.display = state === 'running' ? 'block' : 'none';
@@ -1263,7 +1266,9 @@ cancelBtn.addEventListener('click', async () => {
   } catch {
     if (activeTarget === target && jobRunning) {
       unconfirmedCancel = target;
-      setStatus('queued', '');
+      // Re-render the current state so a running job keeps its spinner;
+      // setStatus swaps in the retry label while unconfirmedCancel is set.
+      setStatus(currentStatus.state, currentStatus.message);
       refreshQueue();
     }
   } finally {
@@ -1689,7 +1694,10 @@ async function refreshQueue() {
     if (pendingCancel && pendingCancel === unconfirmedCancel && pendingCancel === activeTarget) {
       const watched = jobs.find(job => job.name === activeTarget);
       if (!watched || !isPending(watched.status)) {
+        // finishJob refreshes the queue itself; stop here rather than render
+        // this now-stale snapshot alongside it.
         finishJob(activeTarget, watched || {status: 'unknown'});
+        return;
       }
     }
     if (jobs.length === 0) { queueSection.style.display = 'none'; return; }

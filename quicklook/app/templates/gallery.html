@@ -222,8 +222,8 @@
         <div class="card-footer">
           <input type="checkbox" class="card-check" data-name="{{ item.name }}" onchange="updateBulk()">
           <span class="card-label" title="{{ item.name }}">{{ item.name }}</span>
-          <button class="delete-btn" title="Delete"
-                  onclick="event.stopPropagation(); deleteOutput('{{ item.name }}', this)">&times;</button>
+          <button type="button" class="delete-btn" title="Delete" aria-label="Delete {{ item.name }}"
+                  onclick="event.stopPropagation(); deleteOutput(this.closest('.gallery-card').dataset.filename, this)">&times;</button>
         </div>
       </div>
     {% endfor %}
@@ -353,9 +353,27 @@
       if (ok) {
         closeModal();
         const card = document.querySelector('.gallery-card[data-filename="' + currentModalFilename + '"]');
-        if (card) card.remove();
+        if (card) removeCardKeepingFocus(card);
       }
     });
+
+    /* Remove a card without dropping keyboard focus to <body>: if focus is
+       inside the card (e.g. the dialog just returned it to this thumbnail),
+       move it to the neighbouring thumbnail, or the grid when none remain. */
+    function removeCardKeepingFocus(card) {
+      const hadFocus = card.contains(document.activeElement);
+      const neighbour = card.nextElementSibling || card.previousElementSibling;
+      card.remove();
+      if (!hadFocus) return;
+      const next = neighbour && neighbour.querySelector('.thumbnail');
+      if (next) {
+        next.focus();
+      } else {
+        const grid = document.getElementById('galleryGrid');
+        grid.tabIndex = -1;
+        grid.focus();
+      }
+    }
 
     /* --- Delete --- */
     async function doDelete(filename) {
@@ -380,7 +398,7 @@
       const ok = await doDelete(filename);
       if (ok) {
         const card = btnElem.closest('.gallery-card');
-        if (card) card.remove();
+        if (card) removeCardKeepingFocus(card);
       }
     }
 
