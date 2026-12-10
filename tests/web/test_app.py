@@ -86,6 +86,7 @@ def test_batch_submit_skips_bad_name_without_dropping_the_batch(submit_client):
     body = rv.get_json()
     assert body["submitted"] == []
     assert body["skipped"] == ["../evil"]
+    assert body["skip_details"] == [{"target": "../evil", "reason": "Invalid target name"}]
 
 
 # --- persisted job-log retrieval -------------------------------------------
