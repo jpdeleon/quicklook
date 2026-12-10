@@ -81,9 +81,12 @@ segment. Each file needs at least 20 usable cadences. When `--name` is a
 search, a result more than 1″ from the target is refused, so a crowded
 search needs exact local files.
 
-For EVEREST, the selected spacecraft bitmask is applied, and cadences the
-EVEREST fit excluded (bit 23) are dropped. Those exclusions can include
-real eclipses, so the raw flux is kept for vetting.
+For EVEREST, the default `hard` mask drops cadences flagged by the
+spacecraft mask or excluded from the EVEREST fit (bit 23). This removes
+their raw and corrected flux from the output. To inspect a real eclipse
+that may have been flagged, rerun with `--quality-bitmask none`. This
+retains otherwise usable bit-23 cadences and disables spacecraft quality
+filtering.
 
 ## EB catalog
 
@@ -151,9 +154,10 @@ catalog ephemeris when it is known: it is faster and avoids aliases.
       cadences masked. An event whose window touches a masked cadence is
       discarded.
 
-   Detections from the two passes whose centres fall within half the
-   shorter duration are paired one to one. The subtracted-pass measurement
-   is kept when both exist (`primary_pass`).
+    Detections from the two passes whose centres fall within half the
+    shorter duration are paired one to one. The subtracted-pass measurement
+    is kept when both exist (`primary_pass`).
+
 5. **Measure each event.** Every event gets a local exposure-integrated
    trapezoid fit with a linear baseline (`local_fit`). It also gets
    independent depths from the raw aperture flux and from the masked
@@ -169,8 +173,8 @@ catalog ephemeris when it is known: it is faster and avoids aliases.
     - −2 per crossing that the data cover and are sensitive enough to see,
       but that has no dip.
 
-   The best 20 hypotheses are kept. The [design notes](circumbinary-search-proposal.md#interpreting-orbit-hypotheses)
-   give the full rules.
+    The best 20 hypotheses are kept. The [design notes](circumbinary-search-proposal.md#interpreting-orbit-hypotheses)
+    give the full rules.
 
 ## Outputs
 
@@ -318,8 +322,9 @@ not a completeness or false-alarm rate.
   residuals.
 - The binary fit is photometric. Eccentricity and inclination can be
   degenerate without radial velocities or catalog values.
-- Dips longer than about 1.5 days, or in pieces shorter than the detrending
-  window, are not searched.
+- The duration grid extends to about 1.5 days. A piece shorter than the
+  three-day detrending window can still be searched if it has at least
+  20 usable cadences. A dip needs baseline coverage on both sides.
 - Orbit linking assumes a small planet on a circular, coplanar,
   non-interacting orbit. Eccentric, inclined or precessing planets need a
   photodynamical model.
