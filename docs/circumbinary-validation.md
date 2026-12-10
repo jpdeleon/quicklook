@@ -68,7 +68,7 @@ Kepler-34 and Kepler-35 retain the same event lists by center, including the sam
 
 ## Reproduction
 
-The results bundle contains the selected catalog rows, source-product checksums, event lists, per-injection matches, simulated null events, and the empty machine-readable shortlist. The original JSON files are grouped by fitter commit. The `two-pass/` directory contains the paired-search benchmarks, catalog-pilot and known-planet events, and the new TESS prior. [Results bundle](data/circumbinary-validation.zip) · [Benchmark script](../scripts/benchmark_circumbinary.py)
+The results bundle contains the selected catalog rows, source-product checksums, event lists, per-injection matches, simulated null events, and the empty machine-readable shortlist. The original JSON files are grouped by fitter commit. The `two-pass/` directory contains the paired-search benchmarks, catalog-pilot and known-planet events, and the new TESS prior. [Results bundle](data/circumbinary-validation.zip) · [Benchmark script](https://github.com/jpdeleon/quicklook/blob/main/scripts/benchmark_circumbinary.py)
 
 Use Quicklook with the `tdv` extra installed and the matching fitter revision. For the original fitter, use the benchmark script from this report against an editable installation at `e5b04b9`. Download the K2 products for EPIC 219394517 (campaign 7) and EPIC 212173112 (campaign 5), or the TESS-SPOC sector 1 product for TIC 140659980. The TESS run takes the catalog row from the results bundle. [EVEREST archive](https://stdatu.stsci.edu/hlsp/everest) · [TESS-SPOC archive](https://archive.stsci.edu/hlsp/tess-spoc)
 
