@@ -54,6 +54,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,gui,tdv]"
 
+      - name: Install Chromium for GUI interaction tests
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.10'
+        run: |
+          pip install -e ".[gui-test]"
+          python -m playwright install --with-deps chromium
+
       - name: Compile TLS numba kernels once
         # TLS >= 2.3 compiles its numba kernels on first use and caches them on
         # disk (cache=True). Under -n auto several xdist workers otherwise

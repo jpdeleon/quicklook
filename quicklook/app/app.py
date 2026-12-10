@@ -689,6 +689,7 @@ def batch_submit():
 
     submitted = []
     skipped = []
+    skip_details = []
     for raw_name in targets:
         raw_name = raw_name.strip()
         if not raw_name:
@@ -698,15 +699,17 @@ def batch_submit():
         except InvalidInputError:
             # One bad name should not abort the rest of the batch.
             skipped.append(raw_name)
+            skip_details.append({"target": raw_name, "reason": "Invalid target name"})
             continue
         with jobs_lock:
             if name in jobs and jobs[name]["status"] not in ("done", "error", "cancelled"):
                 skipped.append(name)
+                skip_details.append({"target": name, "reason": f"Already {jobs[name]['status']}"})
                 continue
         _submit_job(name, dict(params_template))
         submitted.append(name)
 
-    return jsonify({"ok": True, "submitted": submitted, "skipped": skipped})
+    return jsonify(ok=True, submitted=submitted, skipped=skipped, skip_details=skip_details)
 
 
 @app.route("/available-sectors")
