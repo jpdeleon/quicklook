@@ -293,6 +293,10 @@ Open http://127.0.0.1:5000 in your browser. Enter a target, adjust parameters, a
 
 Each running job streams its output log live. Finished jobs (done, error, or cancelled) keep a **Log** button in the queue that reloads their captured output from disk — so you can review what happened even after the job left the live queue or the server restarted.
 
+**Cancel** waits for the server to confirm. If the request or its response is lost, the job stays selected and the button becomes **Retry cancellation**; the GUI then checks the queue and shows the job's real state. A batch submission lists every skipped target with its reason (invalid name, or already queued/running).
+
+Saved results are keyboard accessible. In the **Gallery**, Tab to a thumbnail and press Enter to open it, use ←/→ to step through figures, and Escape to close; focus returns to the thumbnail. On the **TLS Summary** page, each column header is a button (Enter sorts, and the direction is announced to screen readers), and each column filter has a label.
+
 ![Per-job output log](docs/img/ql-gui-joblog.png)
 
 ![QuickLook Web GUI](docs/img/ql-gui.png)
