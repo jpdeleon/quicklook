@@ -138,5 +138,5 @@ def test_summary_keyboard(page, tmp_path):
         sort.press("Enter")
         pw.expect(header).to_have_attribute("aria-sort", direction)
         pw.expect(first_target).to_have_text(f"{target}_s12_pdcsap_sc_tls")
-    page.get_by_role("textbox", name="Filter by Porb [d]").fill(">3")
+    page.get_by_role("textbox", name="Filter by orbital period (days)").fill(">3")
     pw.expect(page.locator("#tlsTable tbody tr:visible")).to_have_count(0)
