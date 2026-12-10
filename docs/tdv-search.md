@@ -96,9 +96,22 @@ period and T0 (labelled *timing* in the figure). For TOI-1355 b that gives
 `P = 2.170263 ± 0.0000005 d`, matching the TFOP period, and the sector
 mid-times then agree to ±0.13 min. The search periodogram and SDE are kept,
 and the original values are saved as `period_tls`, `T0_tls`,
-`duration_tls` and `depth_tls` (with `ephem_refined = True`). TLS's box-shaped
-model still fits a grazing, V-shaped transit like this one as a wider,
-shallower box, so its duration and depth stay biased whatever the period.
+`duration_tls` and `depth_tls` (with `ephem_refined = True`).
+
+**Fold-panel transit fit.** TLS fits one template, a near-central transit
+(b = 0.32) stretched in time and scaled to the mean in-transit depth, so a
+grazing, V-shaped transit like this one comes out as a wider, shallower box
+whatever the period. For any periodic TLS signal, quicklook therefore also
+fits a circular, limb-darkened transit (TLS's own transit model) with Rp/Rs,
+b, a/Rs, mid-time and baseline free to the binned fold, and draws that
+curve in the phase-folded panel ("transit fit (b=…)"); the dashed depth line
+and T14 markers follow it. The fit is only used when it beats a flat line by
+Δχ² > 25; otherwise the panel keeps the TLS model. Its values are listed as
+*b (fit)*, *Duration (fit)* and *Depth (fit)* and saved as `fold_fit_rp_rs`,
+`fold_fit_b`, `fold_fit_a_rs`, `fold_fit_t14`, `fold_fit_depth` and
+`fold_fit_delta_chi2_box` (improvement over the same model with b = 0). TLS's
+own duration and depth are left as the search reported them. For TOI-1355 b
+the fit gives b = 0.91, T14 = 2.13 h and depth = 5.01 ppt.
 
 The search runs after the TLS (and optional TTV) search. It needs a
 multi-sector light curve (`--sector all` or `--sectors ...`; quicklook already
