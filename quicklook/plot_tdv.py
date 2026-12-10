@@ -85,12 +85,35 @@ def plot_eb_tdv(result: EBTdvResult, title: str = "") -> pl.Figure:
     return fig
 
 
+LABEL_ABOVE = (4, 4)  # sector label offset in points: up and to the right
+LABEL_BELOW = (4, -12)  # down and to the right, for the second of a close pair
+CROWDED_FRACTION = 0.08  # points closer than this share of the time span collide
+
+
+def _label_offsets(t_yr) -> list[tuple[int, int]]:
+    """Alternate label placement through runs of closely spaced sectors.
+
+    Consecutive TESS sectors are ~27 d apart, so on a multi-year axis their
+    labels print on top of each other. Within each crowded run, every second
+    label goes below its point instead.
+    """
+    t = np.asarray(t_yr, dtype=float)
+    span = np.ptp(t) if t.size else 0.0
+    offsets = []
+    for i in range(t.size):
+        crowded = i > 0 and span > 0 and t[i] - t[i - 1] < CROWDED_FRACTION * span
+        flip = crowded and offsets[-1] == LABEL_ABOVE
+        offsets.append(LABEL_BELOW if flip else LABEL_ABOVE)
+    return offsets
+
+
 def _plot_panels(result, panels, headline: str, fits, hidden=()) -> pl.Figure:
     fig, axes = pl.subplots(3, 1, figsize=(7, 8), sharex=True)
     if not result.sector_fits or result.models is None:
         axes[0].text(0.5, 0.5, result.reason or "no fit", ha="center", transform=axes[0].transAxes)
         return fig
     t_yr = _years([f.t_mid for f in fits], result.models.t_ref)
+    label_offsets = _label_offsets(t_yr)
     for ax, (attr, err_attr, scale, label) in zip(axes, panels):
         ax.set_ylabel(label)
         if not fits:
@@ -98,8 +121,8 @@ def _plot_panels(result, panels, headline: str, fits, hidden=()) -> pl.Figure:
         y = np.array([getattr(f, attr) for f in fits]) * scale
         yerr = np.array([getattr(f, err_attr) for f in fits]) * scale
         ax.errorbar(t_yr, y, yerr=yerr, fmt="o", color="k", capsize=3)
-        for x, yy, f in zip(t_yr, y, fits):
-            ax.annotate(f"S{f.sector}", (x, yy), textcoords="offset points", xytext=(4, 4))
+        for x, yy, f, offset in zip(t_yr, y, fits, label_offsets):
+            ax.annotate(f"S{f.sector}", (x, yy), textcoords="offset points", xytext=offset)
     if fits:
         _draw_models(axes[0], result, t_yr)
         axes[0].legend(fontsize=8, loc="best")
@@ -117,16 +140,21 @@ def _plot_panels(result, panels, headline: str, fits, hidden=()) -> pl.Figure:
         )
     verdict = "candidate" if result.is_candidate else "no candidate"
     axes[0].set_title(f"{headline.strip()} → {verdict}", fontsize=9)
+    axes[-1].set_xlabel(f"years since BTJD {result.models.t_ref:.1f}")
     if result.flags:
-        axes[-1].text(
-            0.01,
-            0.02,
+        # Anchor the note under the x-axis label: inside the axes it sat on
+        # the tick labels whenever the style draws ticks inward.
+        axes[-1].annotate(
             "flags: " + ", ".join(result.flags),
-            transform=axes[-1].transAxes,
+            xy=(0.5, 0.0),
+            xycoords=axes[-1].xaxis.label,
+            xytext=(0, -4),
+            textcoords="offset points",
+            ha="center",
+            va="top",
             fontsize=8,
             color="C3",
         )
-    axes[-1].set_xlabel(f"years since BTJD {result.models.t_ref:.1f}")
     fig.tight_layout()
     return fig
 

@@ -465,6 +465,67 @@ def test_plot_tdv_with_every_b_uncertain_says_so():
     pl.close(fig)
 
 
+def test_label_offsets_alternate_within_crowded_runs():
+    from quicklook.plot_tdv import LABEL_ABOVE, LABEL_BELOW, _label_offsets
+
+    # Two consecutive-sector pairs a year apart, then a lone sector.
+    offsets = _label_offsets([-1.0, -0.93, 0.45, 0.52, 0.98])
+    assert offsets == [LABEL_ABOVE, LABEL_BELOW, LABEL_ABOVE, LABEL_BELOW, LABEL_ABOVE]
+    # A run of three alternates rather than stacking two labels below.
+    assert _label_offsets([0.0, 0.07, 0.14, 2.0]) == [
+        LABEL_ABOVE,
+        LABEL_BELOW,
+        LABEL_ABOVE,
+        LABEL_ABOVE,
+    ]
+    assert _label_offsets([0.5]) == [LABEL_ABOVE]
+
+
+def _drawn_extents(fig, texts):
+    renderer = fig.canvas.get_renderer()
+    return [t.get_window_extent(renderer) for t in texts]
+
+
+def test_plot_tdv_keeps_consecutive_sector_labels_apart():
+    """Sectors a month apart (TOI-1355's S57/S58) must not print on top of each other."""
+    import matplotlib.pyplot as pl
+
+    from quicklook.plot_tdv import plot_tdv
+
+    days = (0.0, 27.0, 730.0)
+    fits = [_fit(57 + k, t, 0.90 + 0.015 * t / 365.25) for k, t in enumerate(days)]
+    fig = plot_tdv(assess_tdv(fits))
+    fig.canvas.draw()
+
+    for ax in fig.axes:
+        labels = [t for t in ax.texts if t.get_text() in ("S57", "S58")]
+        first, second = _drawn_extents(fig, labels)
+        assert not first.overlaps(second), ax.get_ylabel()
+    pl.close(fig)
+
+
+def test_plot_tdv_puts_flags_below_the_axis():
+    """The flags note sits under the x-axis label, clear of the tick labels."""
+    import dataclasses
+
+    import matplotlib.pyplot as pl
+
+    from quicklook.plot_tdv import plot_tdv
+
+    fits = [_fit(10 + k, 365.25 * k, 0.8 + 0.02 * k) for k in range(3)]
+    result = dataclasses.replace(assess_tdv(fits), flags=("grazing_degeneracy",))
+    fig = plot_tdv(result)
+    fig.canvas.draw()
+
+    bottom = fig.axes[-1]
+    (note,) = [t for t in bottom.texts if t.get_text().startswith("flags:")]
+    (note_box,) = _drawn_extents(fig, [note])
+    xlabel_box = bottom.xaxis.label.get_window_extent(fig.canvas.get_renderer())
+    assert note_box.y1 <= xlabel_box.y0
+    assert note_box.y0 >= 0, "flags note is cut off at the bottom of the figure"
+    pl.close(fig)
+
+
 # --- per-transit timing (#72) -----------------------------------------------------
 
 TTV_AMP = 0.03  # days; transits alternate early and late by ~0.7 h

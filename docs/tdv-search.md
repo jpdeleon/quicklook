@@ -76,10 +76,29 @@ ql run --name TOI-1355 --sector all --exptime 120 --tdv-search --save
 
 In the GUI: Sector `all` (or a list such as `57,58,77-84`), Exposure Time
 `120`, tick **TDV search** under Period Search, and Run. The
-`*_tdv.png` figure is shown under the quicklook figure. With Period
-Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below:
+`*_tdv.png` figure is shown under the quicklook figure, followed by
+`*_tdv_folds.png` for a candidate. With Period
+Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below. Its quicklook
+figure, folded at the refined ephemeris described next, is shown here; the
+`*_tdv.png` and `*_tdv_folds.png` figures appear in the sections below.
 
-![TOI-1355 TDV run in the GUI](img/ql-gui-precession-result.png)
+![TOI-1355 quicklook figure from the TDV run, phase-folded at the timing-refined ephemeris](img/toi1355-tdv-quicklook.png)
+
+**Ephemeris refinement.** Over a multi-year baseline the TLS period grid is
+coarser than the timing precision: for TOI-1355 b the grid points nearest
+the true period are 1.35e-4 d apart, and the TLS period (2.170207 d) puts
+the sector mid-times 13 min early and 15 min late at the two ends of the
+baseline. When the TDV search
+times at least three sectors on the TLS ephemeris, quicklook fits their
+mid-time offsets with a straight line in epoch, reruns TLS on a fine grid
+around the fitted period for the transit model, and reports the fitted
+period and T0 (labelled *timing* in the figure). For TOI-1355 b that gives
+`P = 2.170263 ± 0.0000005 d`, matching the TFOP period, and the sector
+mid-times then agree to ±0.13 min. The search periodogram and SDE are kept,
+and the original values are saved as `period_tls`, `T0_tls`,
+`duration_tls` and `depth_tls` (with `ephem_refined = True`). TLS's box-shaped
+model still fits a grazing, V-shaped transit like this one as a wider,
+shallower box, so its duration and depth stay biased whatever the period.
 
 The search runs after the TLS (and optional TTV) search. It needs a
 multi-sector light curve (`--sector all` or `--sectors ...`; quicklook already

@@ -329,3 +329,122 @@ def test_clean_search_excludes_nothing_and_stays_quiet():
 
     assert ql.tls_results["tdv_excluded_sectors"] == ""
     assert not any("--ttv-search" in str(m) for m in messages)
+
+
+# --- linear-ephemeris refinement from the TDV mid-times -----------------------
+
+PERIOD_OFF = 2e-5  # a TLS grid miss: ~±5 min drift over the 3-yr synthetic baseline
+
+
+def _stub_tls(calls):
+    """Stand-in for the narrow TLS rerun: records its window, returns a shape fit."""
+
+    def search(self, lc, period_min=None, period_max=None, **kwargs):
+        calls.append((period_min, period_max, kwargs))
+        mid = 0.5 * (period_min + period_max)
+        return _TLSResult(
+            {
+                "SDE": 3.0,  # meaningless over a tiny window; must not replace the search SDE
+                "period": mid,
+                "T0": T0,
+                "duration": 0.11,
+                "depth": 0.99,
+                "model_lightcurve_time": np.array([0.0, 1.0]),
+                "model_lightcurve_model": np.array([1.0, 0.99]),
+            }
+        )
+
+    return search
+
+
+def _ql_with_period_off():
+    ql = _ql(db_dt=0.0)
+    ql.tls_use_threads = None  # TLS settings the pipeline sets in __init__
+    ql.use_star_priors = False
+    ql.tls_results["period"] = PERIOD + PERIOD_OFF
+    ql.tls_results["power"] = np.array([1.0, 20.0, 1.0])
+    return ql
+
+
+def test_refinement_corrects_the_tls_period_from_tdv_mid_times():
+    ql = _ql_with_period_off()
+    ql.run_tdv_search()
+    calls = []
+    with patch.object(TessQuickLook, "_tls_search", _stub_tls(calls), create=True):
+        refined = ql.refine_ephemeris_from_tdv()
+
+    assert refined is not None
+    res = ql.tls_results
+    assert res["period"] == pytest.approx(PERIOD, abs=2e-6)
+    assert res["T0"] == pytest.approx(T0, abs=2e-3)
+    assert res["period_tls"] == PERIOD + PERIOD_OFF
+    assert res["T0_tls"] == T0
+    assert res["ephem_refined"] is True
+    assert 0 < res["period_uncertainty"] < PERIOD_OFF
+    # The search periodogram and SDE stay; the transit shape comes from the rerun.
+    assert res["SDE"] == 20.0
+    np.testing.assert_array_equal(res["power"], [1.0, 20.0, 1.0])
+    assert res["duration"] == 0.11
+    np.testing.assert_array_equal(res["model_lightcurve_model"], [1.0, 0.99])
+    # The rerun searched a narrow, finely sampled window around the fitted period.
+    ((lo, hi, kwargs),) = calls
+    assert lo < res["period"] < hi
+    assert hi - lo < PERIOD_OFF
+    assert kwargs["oversampling_factor"] > 3
+
+
+def test_refinement_refolds_the_light_curve():
+    ql = _ql_with_period_off()
+    ql.run_tdv_search()
+    with patch.object(TessQuickLook, "_tls_search", _stub_tls([]), create=True):
+        ql.refine_ephemeris_from_tdv()
+    epoch = np.round((ql.flat_lc.time.value - T0) / PERIOD)
+    expected = ql.flat_lc.time.value - (ql.tls_results["T0"] + epoch * ql.tls_results["period"])
+    # Compare the near-transit points the fold panel shows; at +-P/2 the wrap
+    # can put a point on either side.
+    folded = np.abs(ql.fold_lc.time.value)
+    np.testing.assert_allclose(
+        np.sort(folded[folded < 0.5]), np.sort(np.abs(expected[np.abs(expected) < 0.5])), atol=1e-6
+    )
+
+
+def test_refinement_is_saved_to_h5(tmp_path):
+    ql = _ql_with_period_off()
+    ql.run_tdv_search()
+    with patch.object(TessQuickLook, "_tls_search", _stub_tls([]), create=True):
+        ql.refine_ephemeris_from_tdv()
+    h5io.save(tmp_path / "r.h5", dict(ql.tls_results))
+    back = h5io.load(tmp_path / "r.h5")
+    assert back["period_tls"] == pytest.approx(PERIOD + PERIOD_OFF)
+    assert bool(back["ephem_refined"])
+
+
+def test_no_refinement_without_a_tdv_search():
+    ql = _ql_with_period_off()
+    ql.tdv_search = False
+    ql.run_tdv_search()
+    assert ql.refine_ephemeris_from_tdv() is None
+    assert ql.tls_results["period"] == PERIOD + PERIOD_OFF
+
+
+def test_no_refinement_when_tdv_used_a_custom_ephemeris():
+    ql = _ql_with_period_off()
+    ql.run_tdv_search()
+    ql._tdv_ephem = (PERIOD, T0, _duration())  # differs from the TLS ephemeris
+    assert ql.refine_ephemeris_from_tdv() is None
+    assert ql.tls_results["period"] == PERIOD + PERIOD_OFF
+
+
+def test_refinement_keeps_every_key_of_a_real_tls_result():
+    """TLS's own results class must survive the merge (it is not a plain dict)."""
+    from transitleastsquares.results import transitleastsquaresresults
+
+    ql = _ql_with_period_off()
+    ql.tls_results = transitleastsquaresresults(**dict(ql.tls_results), periods=np.arange(3.0))
+    ql.run_tdv_search()
+    with patch.object(TessQuickLook, "_tls_search", _stub_tls([]), create=True):
+        ql.refine_ephemeris_from_tdv()
+
+    assert type(ql.tls_results) is transitleastsquaresresults
+    np.testing.assert_array_equal(ql.tls_results.periods, np.arange(3.0))
+    assert ql.tls_results.period == pytest.approx(PERIOD, abs=2e-6)
