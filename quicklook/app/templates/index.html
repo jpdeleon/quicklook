@@ -610,8 +610,9 @@
   <textarea id="batchTargets" name="batch_targets" placeholder="TOI-1234&#10;TOI-5678&#10;TIC 98765432"></textarea>
   <div class="btn-row" style="margin-top: 8px;">
     <button type="button" class="btn btn-primary btn-sm" id="batchSubmitBtn">Submit Batch</button>
-    <span id="batchStatus" style="font-size: 0.82rem; color: var(--text-sec);"></span>
+    <span role="status" id="batchStatus" style="font-size: 0.82rem; color: var(--text-sec);"></span>
   </div>
+  <ul id="batchSkipped" hidden></ul>
 </div>
 
 <!-- Job queue -->
@@ -729,6 +730,7 @@ const toastContainer = $('toastContainer');
 
 let activeWs = null;
 let activeTarget = null;
+let unconfirmedCancel = null;
 let jobRunning = false;
 
 /* =========================================================================
@@ -1209,15 +1211,20 @@ logToggle.addEventListener('click', () => {
 /* =========================================================================
    Status & progress helpers
    ========================================================================= */
+let currentStatus = {state: 'idle', message: ''};
+
 function setStatus(state, message) {
+  currentStatus = {state, message};
   statusBar.className = 'status-bar ' + state;
   // Spin only while the job is actively executing.
   statusSpinner.style.display = state === 'running' ? 'block' : 'none';
-  statusText.textContent = message;
+  const inFlight = state === 'running' || state === 'queued';
+  const retry = unconfirmedCancel !== null && unconfirmedCancel === activeTarget && inFlight;
+  statusText.textContent = retry ? 'Cancellation unconfirmed for ' + activeTarget : message;
+  cancelBtn.textContent = retry ? 'Retry cancellation' : 'Cancel';
   // Cancel is also valid for a queued job (the backend accepts it), and
   // showing the buttons consistently across running/queued avoids any
   // flicker when status alternates between the two on websocket updates.
-  const inFlight = state === 'running' || state === 'queued';
   cancelBtn.style.display = inFlight ? '' : 'none';
   cancelAllBtn.style.display = inFlight ? '' : 'none';
 }
@@ -1248,37 +1255,25 @@ function setProgress(pct, label, state, eta) {
    ========================================================================= */
 cancelBtn.addEventListener('click', async () => {
   const target = activeTarget;
-  // Fast path over the websocket; HTTP path works even if it has dropped.
-  if (activeWs && activeWs.readyState === WebSocket.OPEN) {
-    activeWs.send(JSON.stringify({action: 'cancel'}));
-  }
-  if (!target) return;
+  if (!target || !jobRunning) return;
   cancelBtn.disabled = true;
-  let cancelled = true;
   try {
-    const res = await fetch(BASE + '/cancel/' + target, {method: 'POST'});
-    cancelled = res.ok;
-  } catch (err) {
-    /* network error — still tear down the running UI below */
+    const res = await fetch(BASE + '/cancel/' + encodeURIComponent(target), {method: 'POST'});
+    if (!res.ok || !(await res.json()).ok) throw new Error('Cancellation unconfirmed');
+    if (activeTarget === target && jobRunning) {
+      finishJob(target, {status: 'cancelled'});
+    }
+  } catch {
+    if (activeTarget === target && jobRunning) {
+      unconfirmedCancel = target;
+      // Re-render the current state so a running job keeps its spinner;
+      // setStatus swaps in the retry label while unconfirmedCancel is set.
+      setStatus(currentStatus.state, currentStatus.message);
+      refreshQueue();
+    }
+  } finally {
+    cancelBtn.disabled = false;
   }
-  // Close the socket so its 'finish' handler does not double-fire, then
-  // update the GUI directly. This also recovers the case where the socket
-  // had already dropped during a long job, leaving the GUI stuck.
-  if (activeWs) {
-    try { activeWs.close(); } catch (e) { /* already closed */ }
-    activeWs = null;
-  }
-  jobRunning = false;
-  sessionStorage.removeItem('ql-active-target');
-  submitBtn.disabled = false;
-  submitBtn.textContent = 'Run QuickLook';
-  if (cancelled) {
-    setStatus('cancelled', 'Cancelled ' + target);
-    setProgress(100, 'Cancelled', 'cancelled', null);
-    showToast('Cancelled: ' + target, 'info');
-  }
-  refreshQueue();
-  cancelBtn.disabled = false;
 });
 
 cancelAllBtn.addEventListener('click', async () => {
@@ -1507,6 +1502,9 @@ batchSubmitBtn.addEventListener('click', async () => {
     if (key !== 'name') params[key] = val;
   }
 
+  const skippedList = $('batchSkipped');
+  skippedList.replaceChildren();
+  skippedList.hidden = true;
   batchSubmitBtn.disabled = true;
   batchStatus.textContent = 'Submitting ' + targets.length + ' targets...';
 
@@ -1518,8 +1516,14 @@ batchSubmitBtn.addEventListener('click', async () => {
     });
     const data = await res.json();
     if (data.ok) {
-      const msg = data.submitted.length + ' submitted' + (data.skipped.length ? ', ' + data.skipped.length + ' skipped (already running)' : '');
+      const msg = data.submitted.length + ' submitted' + (data.skipped.length ? ', ' + data.skipped.length + ' skipped' : '');
       batchStatus.textContent = msg;
+      for (const {target, reason} of data.skip_details) {
+        const item = document.createElement('li');
+        item.textContent = target + ' — ' + reason;
+        skippedList.appendChild(item);
+      }
+      skippedList.hidden = !skippedList.childElementCount;
       showToast('Batch: ' + msg, 'success');
       refreshQueue();
       // Auto-watch first submitted job
@@ -1683,9 +1687,19 @@ function resolveFolded(total) {
 }
 
 async function refreshQueue() {
+  const pendingCancel = unconfirmedCancel;
   try {
     const res = await fetch(BASE + '/jobs-json');
     const jobs = await res.json();
+    if (pendingCancel && pendingCancel === unconfirmedCancel && pendingCancel === activeTarget) {
+      const watched = jobs.find(job => job.name === activeTarget);
+      if (!watched || !isPending(watched.status)) {
+        // finishJob refreshes the queue itself; stop here rather than render
+        // this now-stale snapshot alongside it.
+        finishJob(activeTarget, watched || {status: 'unknown'});
+        return;
+      }
+    }
     if (jobs.length === 0) { queueSection.style.display = 'none'; return; }
 
     queueSection.style.display = '';
@@ -1790,6 +1804,7 @@ async function refreshQueue() {
    ========================================================================= */
 function connectWs(target) {
   if (activeWs) activeWs.close();
+  unconfirmedCancel = null;
   activeTarget = target;
   jobRunning = true;
 
@@ -1811,6 +1826,7 @@ function connectWs(target) {
   activeWs = ws;
 
   ws.onmessage = function(e) {
+    if (activeWs !== ws) return;
     const msg = JSON.parse(e.data);
 
     if (msg.type === 'update') {
@@ -1833,40 +1849,46 @@ function connectWs(target) {
         setStatus('queued', 'Queued: ' + target + tail);
       }
     } else if (msg.type === 'finish') {
-      jobRunning = false;
-      sessionStorage.removeItem('ql-active-target');
-      submitBtn.disabled = false;
-      submitBtn.textContent = 'Run QuickLook';
-      if (msg.status === 'done') {
-        setStatus('done', 'Analysis complete for ' + target);
-        setProgress(100, 'Done', 'done', null);
-        showResults(target);
-        showToast('Done: ' + target, 'success', 6000);
-        notifyBrowser('TESS QuickLook', 'Analysis complete for ' + target);
-      } else if (msg.status === 'cancelled') {
-        setStatus('cancelled', 'Cancelled ' + target);
-        setProgress(100, 'Cancelled', 'cancelled', null);
-        showToast('Cancelled: ' + target, 'info');
-      } else if (msg.status === 'unknown') {
-        // Job not found on server (expired or wrong name)
-        setStatus('error', 'Job not found: ' + target);
-        setProgress(0, '', 'error', null);
-      } else {
-        setStatus('error', 'Error: ' + (msg.error || 'Check the log below'));
-        setProgress(100, 'Failed', 'error', null);
-        showToast('Error: ' + (msg.error || target + ' failed'), 'error', 8000);
-        notifyBrowser('TESS QuickLook', 'Error for ' + target);
-      }
-      refreshQueue();
-      // Auto-watch next running job in the queue
-      autoWatchNext(target);
-      ws.close();
+      finishJob(target, msg);
     }
   };
 
   ws.onerror = function() { console.error('WebSocket error'); };
-  ws.onclose = function() { activeWs = null; };
+  ws.onclose = function() { if (activeWs === ws) activeWs = null; };
   refreshQueue();
+}
+
+function finishJob(target, msg) {
+  unconfirmedCancel = null;
+  if (activeWs) activeWs.close();
+  activeWs = null;
+  jobRunning = false;
+  sessionStorage.removeItem('ql-active-target');
+  submitBtn.disabled = false;
+  submitBtn.textContent = 'Run QuickLook';
+  if (msg.status === 'done') {
+    setStatus('done', 'Analysis complete for ' + target);
+    setProgress(100, 'Done', 'done', null);
+    showResults(target);
+    showToast('Done: ' + target, 'success', 6000);
+    notifyBrowser('TESS QuickLook', 'Analysis complete for ' + target);
+  } else if (msg.status === 'cancelled') {
+    setStatus('cancelled', 'Cancelled ' + target);
+    setProgress(100, 'Cancelled', 'cancelled', null);
+    showToast('Cancelled: ' + target, 'info');
+  } else if (msg.status === 'unknown') {
+    // Job not found on server (expired or wrong name)
+    setStatus('error', 'Job not found: ' + target);
+    setProgress(0, '', 'error', null);
+  } else {
+    setStatus('error', 'Error: ' + (msg.error || 'Check the log below'));
+    setProgress(100, 'Failed', 'error', null);
+    showToast('Error: ' + (msg.error || target + ' failed'), 'error', 8000);
+    notifyBrowser('TESS QuickLook', 'Error for ' + target);
+  }
+  refreshQueue();
+  // Auto-watch next running job in the queue
+  autoWatchNext(target);
 }
 
 // Fetch and display a finished job's persisted output log (no live socket).
@@ -1874,6 +1896,7 @@ async function viewJobLog(target, status) {
   // A finished job has no live WebSocket; close any active one so its updates
   // don't overwrite the static log we're about to show.
   if (activeWs) { activeWs.close(); activeWs = null; }
+  unconfirmedCancel = null;
   activeTarget = target;
   logSection.classList.add('visible');
   logElem.style.display = 'block';

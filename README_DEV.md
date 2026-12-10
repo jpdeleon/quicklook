@@ -23,6 +23,14 @@ tox
 pytest -v -m notebook
 ```
 
+- **Run the GUI browser tests** (headless Chromium; skipped when playwright is missing):
+
+```bash
+uv sync --extra dev --extra gui --extra gui-test
+uv run playwright install chromium
+uv run pytest tests/web/test_browser_workflows.py
+```
+
 - **Run linting, typing, and formatting**:
 
 ```bash
