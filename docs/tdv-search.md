@@ -78,9 +78,11 @@ In the GUI: Sector `all` (or a list such as `57,58,77-84`), Exposure Time
 `120`, tick **TDV search** under Period Search, and Run. The
 `*_tdv.png` figure is shown under the quicklook figure, followed by
 `*_tdv_folds.png` for a candidate. With Period
-Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below:
+Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below. Its quicklook
+figure, folded at the refined ephemeris described next, is shown here; the
+`*_tdv.png` and `*_tdv_folds.png` figures appear in the sections below.
 
-![TOI-1355 TDV run in the GUI](img/ql-gui-precession-result.png)
+![TOI-1355 quicklook figure from the TDV run, phase-folded at the timing-refined ephemeris](img/toi1355-tdv-quicklook.png)
 
 **Ephemeris refinement.** Over a multi-year baseline the TLS period grid is
 coarser than the timing precision: for TOI-1355 b the grid points nearest
