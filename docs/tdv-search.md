@@ -82,6 +82,22 @@ Min/Max 2.1/2.25 this reproduces the TOI-1355 b run below:
 
 ![TOI-1355 TDV run in the GUI](img/ql-gui-precession-result.png)
 
+**Ephemeris refinement.** Over a multi-year baseline the TLS period grid is
+coarser than the timing precision: for TOI-1355 b the grid points nearest
+the true period are 1.35e-4 d apart, and the TLS period (2.170207 d) puts
+the sector mid-times 13 min early and 15 min late at the two ends of the
+baseline. When the TDV search
+times at least three sectors on the TLS ephemeris, quicklook fits their
+mid-time offsets with a straight line in epoch, reruns TLS on a fine grid
+around the fitted period for the transit model, and reports the fitted
+period and T0 (labelled *timing* in the figure). For TOI-1355 b that gives
+`P = 2.170263 ± 0.0000005 d`, matching the TFOP period, and the sector
+mid-times then agree to ±0.13 min. The search periodogram and SDE are kept,
+and the original values are saved as `period_tls`, `T0_tls`,
+`duration_tls` and `depth_tls` (with `ephem_refined = True`). TLS's box-shaped
+model still fits a grazing, V-shaped transit like this one as a wider,
+shallower box, so its duration and depth stay biased whatever the period.
+
 The search runs after the TLS (and optional TTV) search. It needs a
 multi-sector light curve (`--sector all` or `--sectors ...`; quicklook already
 requires a single `--exptime` there, so cadences are not mixed) and either a
