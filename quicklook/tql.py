@@ -37,6 +37,7 @@ from quicklook.ttv_pipeline import TTVMixin
 from quicklook.tdv import sector_span_from_lc
 from quicklook.tdv_compat import merge_deprecated_tdv_options
 from quicklook.tdv_pipeline import TdvMixin
+from quicklook.ephem_refine_pipeline import EphemRefineMixin
 from quicklook.utils import (
     get_exofop_json,
     get_params_from_exofop,
@@ -411,7 +412,7 @@ def _resolve_tdv_kwargs(tdv_search, tdv_mode, precession_search, precession_mode
     return tdv_search, tdv_mode
 
 
-class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
+class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin):
     def __init__(
         self,
         target_name: str,
@@ -623,12 +624,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
             self.run_tls()
         self.run_epoch_check()
         self._check_cancel("after TLS transit search")
-        self.fold_lc = self.flat_lc.fold(
-            period=self.tls_results.period,
-            epoch_time=self.tls_results.T0,
-            normalize_phase=False,
-            wrap_phase=self.tls_results.period / 2,
-        )
+        self._fold_at_tls_ephemeris()
         # compute_advanced_vetting_metrics() already ran once inside run_tls(),
         # but self.fold_lc didn't exist yet at that point, so secondary_depth
         # and secondary_sde (which need it) were always computed against
@@ -651,6 +647,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         self.run_ttv_from_chain()
         self.run_ttv_diagnostics()
         self.run_tdv_search()
+        self._check_cancel("before ephemeris refinement")
+        self.refine_ephemeris_from_tdv()
         # if self.fold_lc.primary_key is None:
         #     self.fold_lc.primary_key = ('time',)
         self.savefig = savefig
@@ -1681,7 +1679,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
             logger.info("use_priors=False: TLS will use Sun-like defaults (R_star=1, M_star=1)")
         return power_kwargs
 
-    def _tls_search(self, lc, period_min=None, period_max=None):
+    def _tls_search(self, lc, period_min=None, period_max=None, **extra):
         """Run the TLS algorithm on ``lc`` and return its results.
 
         Used both for the primary detection (on the full flattened light
@@ -1689,16 +1687,17 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         remainder), so threads/priors settings are applied consistently.
         The reported duration is corrected for epochs that fall in data gaps
         (``quicklook.tls_duration``); TLS's own value is kept as
-        ``duration_tls_raw``.
+        ``duration_tls_raw``. ``extra`` goes straight to TLS ``power()``
+        (e.g. ``oversampling_factor`` for the ephemeris-refinement rerun).
         """
-        return correct_tls_duration(self._tls_power_search(lc, period_min, period_max))
+        return correct_tls_duration(self._tls_power_search(lc, period_min, period_max, **extra))
 
-    def _tls_power_search(self, lc, period_min=None, period_max=None):
+    def _tls_power_search(self, lc, period_min=None, period_max=None, **extra):
         """TLS ``power()`` on ``lc``, with the extended-range fallbacks."""
         time = lc.time.value
         flux, flux_err = lc.flux.value, self._tls_flux_err(lc)
         span = float(np.ptp(time))
-        kwargs = self._tls_power_kwargs(period_min, period_max)
+        kwargs = {**self._tls_power_kwargs(period_min, period_max), **extra}
         # Beyond half the baseline TLS only searches if told a single transit
         # may define the grid; winners with <2 transits are discarded below.
         extended = kwargs["period_max"] > span / 2
@@ -2358,11 +2357,19 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
         r_sun = r"R$_{\odot}$"
         m_sun = r"M$_{\odot}$"
         tls = self.tls_results
+        # A timing-refined ephemeris (quicklook.ephem_refine_pipeline) is
+        # labelled as such, with enough digits to show the correction.
+        refined = bool(tls.get("ephem_refined"))
+        ephem_label = "timing" if refined else "TLS"
+        period_err = f"{tls.period_uncertainty:.1e}" if refined else f"{tls.period_uncertainty:.4f}"
 
         # --- Candidate properties ---
         candidate = [
             ("SDE", f"{tls.SDE:.2f}"),
-            ("Period (TLS)", f"{tls.period:.4f}{pm}{tls.period_uncertainty:.4f} d"),
+            (
+                f"Period ({ephem_label})",
+                f"{tls.period:.{6 if refined else 4}f}{pm}{period_err} d",
+            ),
         ]
         if self.toi_period is not None:
             candidate.append(
@@ -2373,7 +2380,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
             )
         # BTJD = BJD - TESS_TIME_OFFSET (2457000); compact unit keeps the value
         # short enough for the half-width column.
-        candidate.append(("T0 (TLS)", f"{tls.T0:.4f} BTJD"))
+        candidate.append((f"T0 ({ephem_label})", f"{tls.T0:.4f} BTJD"))
         if self.toi_period is not None:
             candidate.append(
                 (
@@ -2869,6 +2876,15 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin):
                 logger.info(f"Saved: {cand_h5}")
             pl.close(fig2)
         return images
+
+    def _fold_at_tls_ephemeris(self) -> None:
+        """Fold ``flat_lc`` at the current ``tls_results`` period and T0."""
+        self.fold_lc = self.flat_lc.fold(
+            period=self.tls_results.period,
+            epoch_time=self.tls_results.T0,
+            normalize_phase=False,
+            wrap_phase=self.tls_results.period / 2,
+        )
 
     def _linear_transit_mask(self) -> np.ndarray:
         """In-transit mask of ``flat_lc`` from the TLS linear ephemeris."""
