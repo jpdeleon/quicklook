@@ -498,6 +498,11 @@ def run(
         "time (default 1, capped at 0.25 P) for large TTVs; capped at 0.45 P, and the "
         "per-transit SNR cut rises with the width to keep false fits rare",
     ),
+    ttv_fixed_shape: bool = typer.Option(
+        False,
+        "--ttv-fixed-shape",
+        help="With gp-joint TTV timing, fix the depth from the folded light curve and the ephemeris duration.",
+    ),
     ttv_null: int = typer.Option(
         0,
         "--ttv-null",
@@ -760,6 +765,7 @@ def run(
         ttv_search=ttv_search,
         ttv_window=ttv_window,
         ttv_null_injections=ttv_null,
+        ttv_fixed_shape=ttv_fixed_shape,
         tdv_search=tdv_search,
         tdv_mode=tdv_mode,
     )

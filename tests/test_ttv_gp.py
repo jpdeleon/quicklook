@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 from scipy import stats
+from scipy.signal import lfilter
 
 from quicklook import ttv_gp
 from quicklook.ttv import trapezoid
@@ -149,3 +150,72 @@ def test_native_gp_timing_calibration():
                 pulls.append((event.tc - truth) / event.tc_err)
     assert 0.8 <= np.std(pulls) <= 1.2
     assert 0.63 <= np.mean(np.abs(pulls) <= 1) <= 0.73
+
+
+def test_window_clips_positive_flare_and_preserves_dip():
+    class Baseline:
+        def log_likelihood(self, t, y, dy):
+            return 0.0
+
+    t = np.linspace(-0.1, 0.1, 41)
+    f = np.ones_like(t)
+    f[15:20] -= 0.01
+    f[20:23] += 0.02
+    (window,) = ttv_gp._windows(t, f, np.full_like(t, 0.001), [(0, 0.0)], 0.11, Baseline())
+    assert list(window.time) == list(np.delete(t, [20, 21, 22]))
+    assert sum(window.flux < 1) == 5
+
+
+def test_control_requires_coverage_and_finds_timing_like_asymmetry():
+    from quicklook.ttv_null import null_statistic
+
+    t, f, e = _synthetic(np.zeros(12), depth=0)
+    phase = SYN_T0 + SYN_PERIOD / 2
+    epochs = np.rint((t - phase) / SYN_PERIOD)
+    offset = t - phase - epochs * SYN_PERIOD
+    # Opposite ingress/egress perturbations, varying from epoch to epoch.
+    f += (
+        0.003
+        * np.sin(epochs)
+        * (np.exp(-(((offset - 0.05) / 0.012) ** 2)) - np.exp(-(((offset + 0.05) / 0.012) ** 2)))
+    )
+    _, (t, f, e), control = ttv_gp.make_gp_timer(
+        t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE, control_shape=(SYN_DUR, 0.003)
+    )
+    assert null_statistic(control(t, f, e, SYN_PERIOD, phase)) < 1e-3
+    keep = abs(offset) > SYN_DUR
+    assert len(control(t[keep], f[keep], e[keep], SYN_PERIOD, phase)) == 0
+
+
+def test_empirical_ranks_on_constant_period_with_gaussian_process_noise():
+    from quicklook.ttv_null import empirical_null, null_statistic
+
+    ranks = []
+    n = 5
+    for seed in range(16):
+        rng = np.random.default_rng(8105 + seed)
+        t, f, e = _synthetic(np.zeros(8), seed=seed)
+        # Stationary exponential GP sampled as an AR(1) process.
+        activity = lfilter([0.0005 * np.sqrt(1 - 0.9**2)], [1, -0.9], rng.normal(size=t.size + 100))
+        f += activity[100:]
+        timer, arrays = ttv_gp.make_gp_timer(
+            t, f, e, SYN_PERIOD, SYN_T0, SYN_DUR, SYN_DUR, SYN_CADENCE
+        )
+        real = null_statistic(timer(*arrays, SYN_PERIOD, SYN_T0))
+        result = empirical_null(
+            *arrays,
+            SYN_PERIOD,
+            SYN_T0,
+            SYN_DUR,
+            0.003,
+            SYN_DUR,
+            real,
+            timer,
+            n_injections=n,
+            rng=rng,
+        )
+        assert result.n_injections == n
+        ranks.append(result.fap)
+    # The finite-sample reference is uniform on {1/6, ..., 1}.
+    cdf = np.mean(np.array(ranks)[:, None] <= (np.arange(1, n + 2) / (n + 1)), axis=0)
+    assert max(abs(cdf - np.arange(1, n + 2) / (n + 1))) < 0.34

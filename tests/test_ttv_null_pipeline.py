@@ -175,4 +175,70 @@ def test_cli_exposes_the_option():
 
     out = CliRunner().invoke(app, ["run", "--help"], env={"COLUMNS": "200"})
     assert out.exit_code == 0
+    assert "--ttv-fixed-shape" in unstyle(out.output)
     assert "--ttv-null" in unstyle(out.output)  # CI forces colour codes into the help
+
+
+@pytest.mark.parametrize(
+    "controls,injections,vetted,status",
+    [
+        ((np.nan,) * 3, (np.nan,), False, "untested"),
+        ((np.nan,) * 3, (0.5,), True, "tested"),
+        ((np.nan, 0.5, np.nan), (), True, "tested"),
+    ],
+)
+def test_incomplete_null_reports_coverage_and_vets(controls, injections, vetted, status):
+    ql = _ql(injections=2)
+    with patch("quicklook.ttv_pipeline.empirical_null", return_value=_null(controls, injections)):
+        ql.run_ttv_search()
+    assert ql.vet_ttv_detection() is vetted
+    assert ql.tls_results["ttv_detected_raw"]
+    assert ql.tls_results["ttv_null_status"] == status
+    assert ql.tls_results["ttv_null_n_controls"] == sum(np.isfinite(controls))
+
+
+def test_fixed_gp_shape_and_control_scores_round_trip(tmp_path):
+    from quicklook import h5io
+
+    ql = _ql(injections=3, method="gp-joint")
+    ql.ttv_fixed_shape = True
+    ql.run_ttv_search()
+    ql.tls_results["Prot_gls"] = (4.1, 0.1)
+    ql.vet_ttv_detection()
+    path = tmp_path / "timing.h5"
+    h5io.save(path, ql.tls_results)
+    result = h5io.load(path)
+    assert result["ttv_fixed_shape"]
+    assert result["ttv_null_n_controls"] == 3
+    assert result["ttv_null_control_methods"] == ["timing_score"] * 3
+    assert not result["ttv_null_control_fires"]
+    assert np.all(result["ttv_durations"] == DUR)
+    assert np.ptp(result["ttv_depths"]) == 0
+    assert 0 < result["ttv_depths"][0] < DEPTH * 1.1
+    assert np.isnan(result["ttv_oc_depth_rho"])
+    for field in ["ttv_rotation_phases", "ttv_local_slopes", "ttv_local_curvatures"]:
+        assert result[field].shape == result["ttv_tcs"].shape
+        assert np.all(np.isfinite(result[field]))
+    assert np.isfinite(result["ttv_oc_rotation_phase_rho"])
+
+
+def test_cli_forwards_fixed_shape():
+    from typer.testing import CliRunner
+    from quicklook.cli.app import app
+
+    with patch("quicklook.tql.TessQuickLook") as constructor:
+        result = CliRunner().invoke(
+            app,
+            [
+                "run",
+                "--name",
+                "TOI-1234",
+                "--ttv-search",
+                "--flatten-method",
+                "gp-joint",
+                "--ttv-fixed-shape",
+                "--save",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert constructor.call_args.kwargs["ttv_fixed_shape"] is True

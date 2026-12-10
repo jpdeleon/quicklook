@@ -463,6 +463,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         adaptive: bool = False,
         precession_search: bool | None = None,
         precession_mode: str | None = None,
+        ttv_fixed_shape: bool = False,
     ):
         tdv_search, tdv_mode = _resolve_tdv_kwargs(
             tdv_search, tdv_mode, precession_search, precession_mode
@@ -477,6 +478,11 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             window_t14_multiplier = 5.0
         if not math.isfinite(window_t14_multiplier) or window_t14_multiplier <= 0:
             raise InvalidInputError("window_t14_multiplier must be finite and positive")
+        if ttv_fixed_shape and (flatten_method != "gp-joint" or not ttv_search):
+            raise InvalidInputError(
+                "--ttv-fixed-shape requires --ttv-search and --flatten-method gp-joint"
+            )
+        self.ttv_fixed_shape = ttv_fixed_shape
         if flatten_method == "gp-joint" and tdv_search:
             # The joint GP is fit against a strictly periodic, fixed-depth transit
             # model, so it absorbs a precessing (changing) depth into the trend.
