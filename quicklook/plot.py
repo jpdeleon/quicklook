@@ -155,8 +155,14 @@ def _no_tls_fit_panel(ax):
 
 
 def plot_odd_even_transit(
-    fold_lc, tls_results, bin_mins=10, markersize=6, ax=None, phase_xlim=None
+    fold_lc, tls_results, bin_mins=10, markersize=6, ax=None, phase_xlim=None, fold_fit=None
 ):
+    """Phase-folded transit with odd/even bins and a transit model.
+
+    With ``fold_fit`` (``quicklook.fold_fit.FoldFit``) the physical fit (b free)
+    is drawn, and the depth line and T14 markers follow it; otherwise TLS's
+    template model and values are used.
+    """
     if ax is None:
         _, ax = pl.subplots()
     frac_depth = _get_frac_depth(tls_results)
@@ -167,6 +173,7 @@ def plot_odd_even_transit(
     if not _has_tls_transit_fit(tls_results):
         return _no_tls_fit_panel(ax)
     t14_phase = t14 / period
+    centre = 0.0  # mid-transit in phase; a fold fit may shift it
     # Clip to transit window before binning to avoid creating thousands of
     # empty bins for long-period planets (phase range = period, not just t14).
     phase_lo, phase_hi = _phase_window(0, t14_phase * 2, phase_xlim)
@@ -239,7 +246,18 @@ def plot_odd_even_transit(
         except (ValueError, TypeError) as e:
             logger.warning(f"Could not bin odd-transit data: {e}")
 
-    if (
+    if fold_fit is not None:
+        ax.plot(
+            fold_fit.phase / period,
+            fold_fit.model,
+            "-k",
+            lw=3,
+            zorder=3,
+            label=f"transit fit (b={fold_fit.b:.2f})",
+        )
+        yline = 1.0 - fold_fit.depth
+        centre, t14_phase = fold_fit.dt0 / period, fold_fit.t14 / period
+    elif (
         hasattr(tls_results, "model_lightcurve_model")
         and hasattr(tls_results, "model_lightcurve_time")
         and tls_results.model_lightcurve_model is not None
@@ -270,8 +288,8 @@ def plot_odd_even_transit(
             label="TLS model",
         )
     ax.axhline(yline, 0, 1, lw=2, ls="--", c="k")
-    ax.axvline(-t14_phase / 2, 0, 1, label="__nolegend__", c="k", ls="--")
-    ax.axvline(t14_phase / 2, 0, 1, label="__nolegend__", c="k", ls="--")
+    ax.axvline(centre - t14_phase / 2, 0, 1, label="__nolegend__", c="k", ls="--")
+    ax.axvline(centre + t14_phase / 2, 0, 1, label="__nolegend__", c="k", ls="--")
     ax.set_xlabel("Orbital Phase")
     ax.set_xlim(phase_lo, phase_hi)
     ax.legend()

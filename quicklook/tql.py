@@ -38,6 +38,7 @@ from quicklook.tdv import sector_span_from_lc
 from quicklook.tdv_compat import merge_deprecated_tdv_options
 from quicklook.tdv_pipeline import TdvMixin
 from quicklook.ephem_refine_pipeline import EphemRefineMixin
+from quicklook.fold_fit_pipeline import FoldFitMixin
 from quicklook.utils import (
     get_exofop_json,
     get_params_from_exofop,
@@ -412,7 +413,7 @@ def _resolve_tdv_kwargs(tdv_search, tdv_mode, precession_search, precession_mode
     return tdv_search, tdv_mode
 
 
-class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin):
+class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, FoldFitMixin):
     def __init__(
         self,
         target_name: str,
@@ -649,6 +650,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin):
         self.run_tdv_search()
         self._check_cancel("before ephemeris refinement")
         self.refine_ephemeris_from_tdv()
+        self._check_cancel("before fold fit")
+        self.run_fold_fit()
         # if self.fold_lc.primary_key is None:
         #     self.fold_lc.primary_key = ('time',)
         self.savefig = savefig
@@ -2401,6 +2404,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin):
             candidate.append(
                 ("Depth (TFOP)", f"{self.toi_depth[0]:.1f}{pm}{self.toi_depth[1]:.1f} ppt")
             )
+        candidate.extend(self._fold_fit_summary_rows())
         # Contamination factor actually applied to undilute Rp (sqrt(1+CROWDSAP)
         # for SPOC-family light curves); shown so the correction is auditable.
         if contam_factor is not None:
@@ -3165,6 +3169,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin):
                 markersize=6,
                 ax=ax,
                 phase_xlim=self.phase_xlim,
+                fold_fit=self.fold_fit,
             )
 
             if self.verbose:
