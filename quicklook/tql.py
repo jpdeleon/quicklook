@@ -13,8 +13,8 @@ import warnings
 from pathlib import Path
 from time import time as timer
 from loguru import logger
-from importlib.resources import files
 from quicklook.output_files import result_paths, save_figure
+from importlib.resources import files
 from quicklook.exceptions import NoDataError, InvalidInputError
 import matplotlib.pyplot as pl
 import numpy as np
@@ -61,6 +61,7 @@ from quicklook.plot import (
     plot_periodogram,
     plot_gls_periodogram,
 )
+
 from quicklook.inject import InjectionParams, run_grid, select_best_window
 from quicklook.tglc import get_tglc_lc, tglc_quality_mask
 
