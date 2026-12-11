@@ -14,7 +14,7 @@ from pathlib import Path
 from time import time as timer
 from loguru import logger
 from importlib.resources import files
-from quicklook.exceptions import NoDataError, InvalidInputError
+from quicklook.exceptions import NoDataError, InvalidInputError, PipelineError
 import matplotlib.pyplot as pl
 import numpy as np
 import pandas as pd
@@ -60,7 +60,7 @@ from quicklook.plot import (
     plot_periodogram,
     plot_gls_periodogram,
 )
-from quicklook.inject import InjectionParams, run_grid, select_best_window
+from quicklook.inject import WINDOW_SEARCH_SEED, window_injections, run_grid, select_best_window
 from quicklook.tglc import get_tglc_lc, tglc_quality_mask
 
 # FITSFixedWarning: 'datfix' made the change 'Invalid time in DATE-OBS
@@ -2098,8 +2098,6 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                     f"using window_length={self.window_length:.2f} d."
                 )
         elif float(self.window_length) == 0.0:
-            np.random.default_rng(1)
-
             # Window grid must safely cover the injected duration range below
             # at Hippke & Heller 2019's ~2.2-3x duration ratio (below ~2.2x a
             # wotan window starts distorting the transit it's supposed to
@@ -2119,25 +2117,18 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             time = self.raw_lc.time.value
             flux = self.raw_lc.flux.value
 
-            baseline = time[-1] - time[0]
-            half_baseline = baseline / 2
-            Nmodels = 5
-            t0s = np.random.uniform(low=0, high=half_baseline, size=Nmodels)
-            periods = np.random.uniform(low=0.1, high=half_baseline, size=Nmodels)
-            durations = np.random.uniform(low=duration_min, high=duration_max, size=Nmodels)
-            depths = np.random.uniform(low=0.005, high=0.05, size=Nmodels)
-
-            injections = []
-            for t0, p, dur, depth in zip(t0s, periods, durations, depths):
-                injections.append(
-                    InjectionParams(t0=time[0] + t0, period=p, duration=dur, depth=depth)
-                )
+            injections = window_injections(time, 5, duration_min, duration_max)
 
             # Run grid
             df = run_grid(time, flux, window_lengths, injections, method=self.flatten_method)
 
             # Select optimal window
-            self.window_length, valid = select_best_window(df)
+            self.window_length, _ = select_best_window(df)
+            if self.window_length is None:
+                raise PipelineError(
+                    "No detrending window passed injection recovery. Specify a positive window length."
+                )
+            self.window_search_seed = WINDOW_SEARCH_SEED
             logger.info(
                 f"Best window length: {self.window_length:.1f} d using {self.flatten_method}."
             )
@@ -2717,6 +2708,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         # Append baseline model used to flatten raw flux
         self.tls_results["flatten_method"] = self.flatten_method
         self.tls_results["window_length"] = self.window_length
+        if getattr(self, "window_search_seed", None) is not None:
+            self.tls_results["window_search_seed"] = self.window_search_seed
         if getattr(self, "adaptive_reason", None) is not None:
             self.tls_results["adaptive_reason"] = self.adaptive_reason
 

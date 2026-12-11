@@ -31,6 +31,20 @@ class InjectionParams:
     depth: float
 
 
+WINDOW_SEARCH_SEED = 1
+
+
+def window_injections(time, count, duration_min, duration_max, seed=WINDOW_SEARCH_SEED):
+    """Draw reproducible injection parameters independently of other RNG users."""
+    rng = np.random.default_rng(seed)
+    half_span = (time[-1] - time[0]) / 2
+    epochs = time[0] + rng.uniform(0, half_span, count)
+    periods = rng.uniform(0.1, half_span, count)
+    durations = rng.uniform(duration_min, duration_max, count)
+    depths = rng.uniform(0.005, 0.05, count)
+    return [InjectionParams(*params) for params in zip(epochs, periods, durations, depths)]
+
+
 @dataclass
 class InjectionResult:
     window: float
@@ -153,21 +167,8 @@ if __name__ == "__main__":
     lc = res[0].download()
     time, flux = lc.time.value, lc.flux.value
 
-    np.random.default_rng(1)
-    baseline = time[-1] - time[0]
-    half_baseline = baseline / 2
-    Nmodels = 10
-    t0s = np.random.uniform(low=0, high=half_baseline, size=Nmodels)
-    periods = np.random.uniform(low=0.1, high=half_baseline, size=Nmodels)
-    durations = np.random.uniform(low=0.05, high=0.5, size=Nmodels)
-    depths = np.random.uniform(low=0.005, high=0.05, size=Nmodels)
-
+    injections = window_injections(time, 10, 0.05, 0.5)
     windows = np.linspace(0.1, 0.5, 5)
-
-    # Several injections
-    injections = []
-    for t0, p, dur, depth in zip(t0s, periods, durations, depths):
-        injections.append(InjectionParams(t0=time[0] + t0, period=p, duration=dur, depth=depth))
 
     # Run grid
     method = "biweight"
@@ -175,6 +176,8 @@ if __name__ == "__main__":
 
     # Select optimal window
     best_window, valid = select_best_window(df)
+    if best_window is None:
+        raise SystemExit("No detrending window passed injection recovery.")
     logger.info(f"Selected window length: {best_window}")
 
     # Run grid with different flatten method
