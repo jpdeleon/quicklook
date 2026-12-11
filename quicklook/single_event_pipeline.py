@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from quicklook.output_files import save_figure
 from typing import Any, Optional
 
 import astropy.units as u
@@ -453,7 +455,9 @@ class SingleEventMixin:
         axes[3].text(0, 1, "\n".join(lines), va="top", family="monospace", fontsize="small")
         fig.suptitle("Single event not explained by the periodic TLS signal")
         out = Path(str(fp) + MONO_FIGURE_SUFFIX)
-        fig.savefig(out, dpi=120, bbox_inches="tight")
+        save_figure(
+            fig, out, overwrite=getattr(self, "overwrite", False), dpi=120, bbox_inches="tight"
+        )
         pl.close(fig)
         logger.info(f"Saved: {out}")
         return out

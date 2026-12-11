@@ -256,10 +256,10 @@ def test_save_iterative_candidates_writes_per_planet_files(tmp_path, monkeypatch
     ql.savetls = True
     ql.phase_xlim = None
 
-    fp = Path(tmp_path, "TIC1234_s01_pdcsap_1200c")
+    fp = Path(tmp_path, "TIC1234_s01_pdcsap_1200c_trial.1")
     ql._save_iterative_candidates(fp)
 
-    base = "TIC1234_s01_pdcsap_1200c"
+    base = "TIC1234_s01_pdcsap_1200c_trial.1"
     assert (tmp_path / f"{base}_p2.png").exists()
     assert (tmp_path / f"{base}_p3.png").exists()
     assert (tmp_path / f"{base}_tls_p2.h5").exists()
@@ -342,3 +342,30 @@ def test_gui_iterative_search_wired():
     assert "'iterative_search'" in html  # in PERSIST_CHECKS
     assert '"iterative_search": _is_truthy(form.get("iterative_search"))' in app_py
     assert 'iterative_search=kwargs.get("iterative_search"' in app_py
+
+
+def test_tls_only_preserves_existing_file_and_dotted_suffix(tmp_path):
+    from quicklook.output_files import result_paths
+
+    ql = object.__new__(TessQuickLook)
+    ql.target_name = "TIC1234"
+    ql.sector = 1
+    ql.cadence = "short"
+    ql.pipeline = "spoc"
+    ql.flux_type = "pdcsap"
+    ql.mask_ephem = False
+    ql.outdir = tmp_path
+    ql.savefig = False
+    ql.savetls = True
+    ql.overwrite = False
+    ql.suffix = "trial.1"
+    png, h5 = result_paths(ql.check_output_file_exists())
+    assert png.name.endswith("trial.1.png")
+    assert h5.name.endswith("trial.1_tls.h5")
+    png.touch()
+    ql.check_output_file_exists()
+    h5.touch()
+    with pytest.raises(FileExistsError):
+        ql.check_output_file_exists()
+    ql.suffix = "trial.2"
+    assert result_paths(ql.check_output_file_exists())[1] != h5

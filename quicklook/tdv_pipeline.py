@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 import warnings
 from pathlib import Path
+
+from quicklook.output_files import save_figure
 from typing import Any, Optional, Union
 
 import matplotlib.pyplot as pl
@@ -334,7 +336,9 @@ class TdvMixin:
             return []
         plot = plot_eb_tdv if isinstance(r, EBTdvResult) else plot_tdv
         fig = plot(r, getattr(self, "target_name", ""))
-        fig.savefig(path, dpi=120, bbox_inches="tight")
+        save_figure(
+            fig, path, overwrite=getattr(self, "overwrite", False), dpi=120, bbox_inches="tight"
+        )
         pl.close(fig)
         logger.info(f"Saved: {path}")
         return [path, *self._save_sector_folds_figure(folds_path)]
@@ -358,7 +362,9 @@ class TdvMixin:
             *ephem,
             title=getattr(self, "target_name", ""),
         )
-        fig.savefig(path, dpi=120, bbox_inches="tight")
+        save_figure(
+            fig, path, overwrite=getattr(self, "overwrite", False), dpi=120, bbox_inches="tight"
+        )
         pl.close(fig)
         logger.info(f"Saved: {path}")
         return [path]
