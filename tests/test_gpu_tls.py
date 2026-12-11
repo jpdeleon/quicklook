@@ -164,6 +164,7 @@ def test_depth_conventions_survive_hdf5(tmp_path):
         {"depth": 0.01, "depth_fraction": 0.01},
         {"depth": 0.01, "depth_ppt": 10.0},
         {"depth": 0.99},
+        {"depth": 0.01},  # GPU result saved before depth_fraction existed
     ):
         path = tmp_path / "result.h5"
         h5io.save(path, data)
@@ -190,3 +191,21 @@ def test_cpu_adapter_stores_fraction_for_deep_eclipse(monkeypatch):
     result = ql._tls_search(None)
     assert result["depth"] == 0.3
     assert tql._get_frac_depth(result) == pytest.approx(0.7)
+
+
+@pytest.mark.parametrize("depth", [0.99, 0.01, 10.0, 0.3])
+def test_summary_and_plots_read_legacy_depth_alike(depth):
+    from quicklook.plot import _get_frac_depth
+    from quicklook.tls_depth import result_depth_ppt
+
+    assert result_depth_ppt({"depth": depth}) == pytest.approx(
+        _get_frac_depth({"depth": depth}) * 1e3
+    )
+
+
+def test_iterative_rows_carry_fractional_depth():
+    ql = object.__new__(tql.TessQuickLook)
+    ql.iterative_tls_results = [tql._TLSResult({"depth": 0.3, "depth_fraction": 0.7})]
+    (row,) = ql._summarize_iterative_candidates()
+    assert row["depth"] == 0.3
+    assert row["depth_fraction"] == 0.7

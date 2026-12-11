@@ -2816,6 +2816,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                     "T0": getattr(res, "T0", np.nan),
                     "duration": getattr(res, "duration", np.nan),
                     "depth": getattr(res, "depth", np.nan),
+                    "depth_fraction": getattr(res, "depth_fraction", np.nan),
                     "rp_rs": getattr(res, "rp_rs", np.nan),
                     "SDE": getattr(res, "SDE", np.nan),
                     "FAP": getattr(res, "FAP", np.nan),
