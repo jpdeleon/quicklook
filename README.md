@@ -308,7 +308,7 @@ Search options such as **Single-transit search**, **TTV search** and **TDV searc
 ![Period Search options](docs/img/ql-gui-period-search.png)
 
 The **TLS Summary** page tabulates every `*_tls.h5` result in a folder. The
-values it shows are cached in `static/outputs/jobs.db` by path, modification
+values it shows are cached in the GUI output directory’s `jobs.db` by path, modification
 time and size, so only new or changed files are opened on each visit: the
 first visit to a large folder takes a while, and later visits load in well
 under a second. Deleting `jobs.db` simply rebuilds the cache (and clears job

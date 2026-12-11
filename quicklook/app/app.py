@@ -15,11 +15,12 @@ from glob import escape as glob_escape
 from pathlib import Path
 from threading import Event, Thread
 import matplotlib.pyplot as pl
-from flask import Flask, jsonify, render_template, request, url_for
+from flask import abort, send_from_directory, Flask, jsonify, render_template, request, url_for
 from flask_sock import Sock
 from loguru import logger
 from werkzeug.middleware.proxy_fix import ProxyFix
 
+from quicklook.app.storage import output_directory
 from quicklook.cli.ql import sanitize_target_name
 from quicklook.exceptions import InvalidInputError, QuickLookError
 from quicklook.pipelines import ALL_TESS_PIPELINES, HLSP_PIPELINES
@@ -46,10 +47,10 @@ def _get_tql_class():
 
 # Directories
 BASE_DIR = Path(__file__).parent.resolve()
-OUTPUT_DIR = BASE_DIR / "static" / "outputs"
+OUTPUT_DIR = output_directory()
 LOG_DIR = OUTPUT_DIR / "logs"
 DB_PATH = OUTPUT_DIR / "jobs.db"
-os.makedirs(OUTPUT_DIR, exist_ok=True)
+OUTPUT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
 
 app = Flask(
@@ -59,6 +60,14 @@ app = Flask(
 # scheme, port, and client-address forwarding remain disabled deliberately.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=0, x_proto=0, x_host=0, x_port=0, x_prefix=1)
 sock = Sock(app)
+
+
+@app.get("/static/outputs/<path:filename>")
+def output_file(filename):
+    if Path(filename).name != filename or Path(filename).suffix.lower() not in {".png", ".h5"}:
+        abort(404)
+    return send_from_directory(OUTPUT_DIR, filename)
+
 
 # Original stdout/stderr for fallback
 _real_stdout = sys.stdout

@@ -58,7 +58,7 @@ Click a queued or running job to watch its live log output. Jobs auto-advance --
 
 ### Results
 
-Completed jobs display the output figure inline. Click to view full size. Results are saved in `quicklook/app/static/outputs/`.
+Completed jobs display the output figure inline. Click to view full size. Results, logs, and job history are saved under `$XDG_DATA_HOME/quicklook/outputs` (default `~/.local/share/quicklook/outputs`). Set `QUICKLOOK_OUTPUT_DIR` to use a different directory. Before upgrading an existing installation, stop the GUI and copy its entire `quicklook/app/static/outputs` directory, including `jobs.db` and logs, to a writable location. Set `QUICKLOOK_OUTPUT_DIR` to that copy when starting the new GUI to retain the gallery and job history.
 
 ### Gallery
 
