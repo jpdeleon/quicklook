@@ -20,7 +20,7 @@ from flask_sock import Sock
 from loguru import logger
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from quicklook.app.storage import output_directory
+from quicklook.app.storage import legacy_output_notice, output_directory
 from quicklook.cli.ql import sanitize_target_name
 from quicklook.exceptions import InvalidInputError, QuickLookError
 from quicklook.pipelines import ALL_TESS_PIPELINES, HLSP_PIPELINES
@@ -52,6 +52,8 @@ LOG_DIR = OUTPUT_DIR / "logs"
 DB_PATH = OUTPUT_DIR / "jobs.db"
 OUTPUT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.makedirs(LOG_DIR, exist_ok=True)
+if _legacy_notice := legacy_output_notice(OUTPUT_DIR):
+    logger.warning(_legacy_notice)
 
 app = Flask(
     __name__, static_folder=str(BASE_DIR / "static"), template_folder=str(BASE_DIR / "templates")
