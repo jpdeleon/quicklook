@@ -266,3 +266,32 @@ def test_adaptive_constructor(spotted_lc, ephem, options, method, days):
         if ephem
         else "no usable T14"
     )
+
+
+def test_window_injections_are_independent_of_global_rng():
+    from quicklook.inject import window_injections
+
+    time = np.arange(100.0)
+    first = window_injections(time, 5, 0.05, 0.5)
+    state = np.random.get_state()
+    try:
+        np.random.random(20)
+        assert window_injections(time, 5, 0.05, 0.5) == first
+    finally:
+        np.random.set_state(state)
+
+
+def test_no_qualifying_window_falls_back_to_widest(monkeypatch, spotted_lc):
+    ql = object.__new__(TessQuickLook)
+    ql.raw_lc = spotted_lc
+    ql.verbose = False
+    ql.window_length = 0
+    ql.flatten_method = "biweight"
+    ql.gp_kernel, ql.gp_kernel_size, ql.edge_cutoff, ql.sigma_clip_flat = None, 1, 0, None
+    monkeypatch.setattr("quicklook.tql.run_grid", lambda *a, **kw: [])
+    monkeypatch.setattr("quicklook.tql.select_best_window", lambda df: (None, df))
+    flat_lc, _ = ql.flatten_raw_lc()
+    assert ql.window_length == pytest.approx(1.5)  # 3x the longest injected duration
+    assert ql.window_search_failed is True
+    assert ql.window_length_opt is None
+    assert len(flat_lc) > 0
