@@ -18,7 +18,7 @@ exclude = ["static*", "notebook*", "tests*"]
 
 [tool.setuptools.package-data]
 "quicklook" = ["data/*.csv", "*.mplstyle"]
-"quicklook.app" = ["templates/*.html"]
+"quicklook.app" = ["templates/*.html", "static/css/*.css", "static/js/*.js"]
 
 [tool.setuptools.exclude-package-data]
 "quicklook.app" = ["static/outputs/*", "static/outputs/**/*"]

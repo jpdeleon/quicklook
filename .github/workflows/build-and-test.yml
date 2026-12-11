@@ -79,3 +79,20 @@ jobs:
         run: |
           pip install --upgrade build
           python -m build --sdist --wheel
+
+      - name: Smoke-test installed GUI wheel
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
+        run: |
+          python -m pip install --no-deps --force-reinstall dist/*.whl
+          cd "$RUNNER_TEMP"
+          package_dir=$(python -c 'import pathlib, quicklook; print(pathlib.Path(quicklook.__file__).parent)')
+          chmod -R a-w "$package_dir"
+          QUICKLOOK_OUTPUT_DIR="$RUNNER_TEMP/gui-state" python - <<'PYTHON'
+          from quicklook.app.app import app, DB_PATH, OUTPUT_DIR
+          assert DB_PATH.is_file()
+          client = app.test_client()
+          for route in ("/gallery", "/static/css/quicklook.css", "/static/js/quicklook.js"):
+              assert client.get(route).status_code == 200, route
+          (OUTPUT_DIR / "probe.png").write_bytes(b"probe")
+          assert client.get("/static/outputs/probe.png").data == b"probe"
+          PYTHON
