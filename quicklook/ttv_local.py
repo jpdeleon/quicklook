@@ -346,11 +346,7 @@ def _injection_errors(t, f, period, t0, duration, depth, sigma, avoid, offsets, 
         if len(stack) >= n_inj:
             break
         t0p = t0 + rng.uniform(0, period)
-        epochs = [
-            n
-            for n in covered_epochs(t, period, t0p)
-            if not avoid(t0p + n * period, pad)
-        ]
+        epochs = [n for n in covered_epochs(t, period, t0p) if not avoid(t0p + n * period, pad)]
         if not epochs:
             continue
         shift = rng.uniform(-INJ_SHIFT_MAX, INJ_SHIFT_MAX)

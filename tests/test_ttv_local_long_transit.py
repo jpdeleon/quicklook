@@ -119,7 +119,16 @@ def test_gallery_baseline_window_follows_the_fitted_duration():
 
 def test_no_injection_phase_available_for_long_transit():
     singles, stacks = ttv_local._injection_errors(
-        np.array([]), np.array([]), 2, 1, 0.5, 0.01, 0.001,
-        None, ttv_local.offset_grid(2), 10, None,
+        np.array([]),
+        np.array([]),
+        2,
+        1,
+        0.5,
+        0.01,
+        0.001,
+        None,
+        ttv_local.offset_grid(2),
+        10,
+        None,
     )
     assert singles.size == stacks.size == 0
