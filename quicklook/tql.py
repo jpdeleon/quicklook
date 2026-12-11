@@ -61,7 +61,6 @@ from quicklook.plot import (
     plot_periodogram,
     plot_gls_periodogram,
 )
-
 from quicklook.inject import InjectionParams, run_grid, select_best_window
 from quicklook.tglc import get_tglc_lc, tglc_quality_mask
 
