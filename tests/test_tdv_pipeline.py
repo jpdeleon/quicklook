@@ -150,6 +150,9 @@ def test_overwrite_removes_stale_tdv_figures(tmp_path):
     assert static._save_tdv_figure(stem) == [trend]
     assert trend.is_file() and not folds.exists()
 
+    with pytest.raises(FileExistsError):
+        candidate._save_tdv_figure(stem)
+    candidate.overwrite = True
     candidate._save_tdv_figure(stem)
     disabled = _ql(enabled=False)
     disabled.overwrite = True

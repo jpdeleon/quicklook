@@ -4,6 +4,8 @@ import json
 import numpy as np
 import h5py
 
+from quicklook.output_files import atomic_output
+
 
 class _NumpyEncoder(json.JSONEncoder):
     """JSON encoder that handles numpy scalar types."""
@@ -20,7 +22,7 @@ class _NumpyEncoder(json.JSONEncoder):
         return super().default(obj)
 
 
-def save(path, data):
+def save(path, data, *, overwrite=True):
     """Save a dict to an HDF5 file.
 
     Supports numpy arrays, scalars, strings, tuples, lists, and nested dicts.
@@ -39,7 +41,7 @@ def save(path, data):
             except (TypeError, ValueError):
                 attrs[key] = str(value)
 
-    with h5py.File(path, "w") as f:
+    with atomic_output(path, overwrite) as staged, h5py.File(staged, "w") as f:
         for key, arr in arrays.items():
             f.create_dataset(key, data=arr)
         f.attrs["_scalar_data"] = json.dumps(attrs, cls=_NumpyEncoder)

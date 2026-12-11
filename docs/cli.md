@@ -79,7 +79,7 @@ ql run --name TARGET [options]
 | `--show-simbad` | off | Overplot nearby SIMBAD objects on the archival image |
 | `--save` | off | Save figure (.png) and TLS results (.h5) |
 | `--verbose` | off | Print detailed progress |
-| `--overwrite` | off | Overwrite existing output files |
+| `--overwrite` | off | Overwrite existing output files. Without it, a run stops before analysis if its figure, HDF5, companion figures (`_ttv.png`, `_tdv.png`, …) or iterative-candidate files (`_pN.png`, `_tls_pN.h5`) already exist. |
 
 ### Multi-sector / multi-pipeline mode
 

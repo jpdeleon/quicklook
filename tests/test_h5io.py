@@ -134,3 +134,15 @@ def test_load_keys_none_reads_everything(tmp_path):
     path = tmp_path / "all.h5"
     h5io.save(path, {"a": np.arange(3), "b": np.arange(4)})
     assert set(h5io.load(path, keys=None)) == {"a", "b"}
+
+
+def test_failed_write_and_no_overwrite_keep_original(tmp_path):
+    path = tmp_path / "result.h5"
+    h5io.save(path, {"period": 2.5})
+    original = path.read_bytes()
+    with pytest.raises(TypeError):
+        h5io.save(path, {"bad": np.array([object()])})
+    with pytest.raises(FileExistsError):
+        h5io.save(path, {"period": 9}, overwrite=False)
+    assert path.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [path]

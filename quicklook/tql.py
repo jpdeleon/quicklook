@@ -13,6 +13,7 @@ import warnings
 from pathlib import Path
 from time import time as timer
 from loguru import logger
+from quicklook.output_files import existing_outputs, result_paths, save_figure
 from importlib.resources import files
 from quicklook.exceptions import NoDataError, InvalidInputError
 import matplotlib.pyplot as pl
@@ -536,6 +537,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             exptime=self.exptime,  # cadence=cadence
         )
         self._check_cancel("after light-curve download")
+        self.savefig = savefig
+        self.savetls = savetls
         self.overwrite = overwrite
         self.outdir = outdir
         self.suffix = suffix
@@ -660,8 +663,6 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         self.run_fold_fit()
         # if self.fold_lc.primary_key is None:
         #     self.fold_lc.primary_key = ('time',)
-        self.savefig = savefig
-        self.savetls = savetls
         self.archival_survey = archival_survey
         self.show_simbad = show_simbad
 
@@ -844,14 +845,16 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             f"{name}_s{self._sector_label()}_{lctype}_{self.cadence[0]}c",
         )
         if self.mask_ephem:
-            fp = fp.with_stem(fp.stem + "_mask_ephem")
+            fp = fp.with_name(fp.name + "_mask_ephem")
         if getattr(self, "flatten_method", None) == "gp-joint":
-            fp = fp.with_stem(fp.stem + "_gp-joint")
+            fp = fp.with_name(fp.name + "_gp-joint")
         if self.suffix is not None:
-            fp = fp.with_stem(fp.stem + f"_{self.suffix}")
-        png_file = fp.with_suffix(".png")
-        if png_file.exists() and not self.overwrite:
-            raise FileExistsError(f"{png_file} already exists! Set overwrite=True.")
+            fp = fp.with_name(fp.name + f"_{self.suffix}")
+        if not self.overwrite:
+            existing = existing_outputs(fp, figures=self.savefig, data=self.savetls)
+            if existing:
+                names = ", ".join(str(p) for p in existing)
+                raise FileExistsError(f"{names} already exists! Set overwrite=True.")
         return fp
 
     def query_simbad(self):
@@ -2857,8 +2860,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         """
         images = []
         for idx, results in enumerate(getattr(self, "iterative_tls_results", [])[1:], start=2):
-            cand_png = fp.with_stem(fp.stem + f"_p{idx}").with_suffix(".png")
-            cand_h5 = Path(self.outdir, fp.name + f"_tls_p{idx}").with_suffix(".h5")
+            cand_png, cand_h5 = result_paths(fp, idx)
 
             fold_lc = self.flat_lc[~self._mask_all_except(idx)].fold(
                 period=results.period,
@@ -2889,11 +2891,17 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                 fontsize=14,
             )
             if self.savefig:
-                fig2.savefig(cand_png, dpi=150, bbox_inches="tight")
+                save_figure(
+                    fig2,
+                    cand_png,
+                    overwrite=getattr(self, "overwrite", False),
+                    dpi=150,
+                    bbox_inches="tight",
+                )
                 images.append(cand_png)
                 logger.info(f"Saved: {cand_png}")
             if self.savetls:
-                h5io.save(cand_h5, results)
+                h5io.save(cand_h5, results, overwrite=getattr(self, "overwrite", False))
                 logger.info(f"Saved: {cand_h5}")
             pl.close(fig2)
         return images
@@ -3223,10 +3231,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             logger.info(f"Created output directory: {self.outdir}.")
 
         fp = self.check_output_file_exists()
-        png_file = fp.with_suffix(".png")
+        png_file, h5_file = result_paths(fp)
         self.companion_images = []
         if self.savefig:
-            fig.savefig(png_file, dpi=150, bbox_inches="tight")
+            save_figure(fig, png_file, overwrite=self.overwrite, dpi=150, bbox_inches="tight")
             logger.info(f"Saved: {png_file}")
             mono = self._save_single_event_figure(fp)
             if mono is not None:
@@ -3234,9 +3242,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             self.companion_images.extend(self._save_ttv_figures(fp))
             self.companion_images.extend(self._save_tdv_figure(fp))
 
-        h5_file = Path(self.outdir, fp.name + "_tls").with_suffix(".h5")
         if self.savetls:
-            h5io.save(h5_file, self.tls_results)
+            h5io.save(h5_file, self.tls_results, overwrite=self.overwrite)
             logger.info(f"Saved: {h5_file}")
 
         if (self.savefig or self.savetls) and len(
