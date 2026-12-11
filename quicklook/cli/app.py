@@ -262,6 +262,7 @@ def _summarize_tls_to_csv(input_dir: str, param: str = "SDE_tls") -> str:
     from glob import glob
     from tqdm import tqdm
     from quicklook import h5io
+    from quicklook.tls_depth import result_depth_ppt
     import pandas as pd
 
     files = glob(input_dir + "/*.h5")
@@ -282,7 +283,7 @@ def _summarize_tls_to_csv(input_dir: str, param: str = "SDE_tls") -> str:
                 "Porb_tls": data.get("period"),
                 "Prot_gls": data.get("Prot_gls")[0] if data.get("Prot_gls") else None,
                 "amp_gls": data.get("amp_gls")[0] if data.get("amp_gls") else None,
-                "depth": (1 - data.get("depth")) * 1e3 if data.get("depth") is not None else None,
+                "depth": result_depth_ppt(data),
                 "per_transit_count": tuple(
                     int(x)
                     for x in (

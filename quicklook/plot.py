@@ -127,6 +127,8 @@ def _plot_binned_phase_lc(lc, x_transform, bin_mins, ax, **kwargs):
 
 def _get_frac_depth(tls_results):
     """Extract fractional transit depth delta in [0, 0.5] from various tls_results formats."""
+    if isinstance(tls_results, dict) and "depth_fraction" in tls_results:
+        return float(tls_results["depth_fraction"])
     if hasattr(tls_results, "depth") or (isinstance(tls_results, dict) and "depth" in tls_results):
         raw_depth = tls_results["depth"] if isinstance(tls_results, dict) else tls_results.depth
         depth_val = float(np.atleast_1d(_as_values(raw_depth))[0])

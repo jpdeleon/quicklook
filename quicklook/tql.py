@@ -145,7 +145,7 @@ def _adapt_gtls_result(result, model):
     """Expose a GTLS result through the mapping/attribute API QuickLook uses."""
     values = vars(result).copy()
     fractional_depth = float(values["depth"])
-    values["depth"] = fractional_depth
+    values["depth_fraction"] = fractional_depth
     values["rp_rs"] = np.sqrt(max(0.0, fractional_depth))
     values["odd_even_mismatch"] = np.nan
 
@@ -1699,7 +1699,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         ``duration_tls_raw``. ``extra`` goes straight to TLS ``power()``
         (e.g. ``oversampling_factor`` for the ephemeris-refinement rerun).
         """
-        return correct_tls_duration(self._tls_power_search(lc, period_min, period_max, **extra))
+        result = correct_tls_duration(self._tls_power_search(lc, period_min, period_max, **extra))
+        if isinstance(result, dict) and result.get("depth") is not None:
+            result["depth_fraction"] = 1.0 - result["depth"]
+        return result
 
     def _tls_power_search(self, lc, period_min=None, period_max=None, **extra):
         """TLS ``power()`` on ``lc``, with the extended-range fallbacks."""

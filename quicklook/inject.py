@@ -82,7 +82,7 @@ def evaluate_window(time, flux, window, inj: InjectionParams, method="biweight")
     tls = transitleastsquares(time, flat)
     res = tls.power(show_progress_bar=False, verbose=False)
 
-    depth_ratio = res.depth / inj.depth if inj.depth > 0 else np.nan
+    depth_ratio = (1.0 - res.depth) / inj.depth if inj.depth > 0 else np.nan
     duration_ratio = res.duration / inj.duration if inj.duration > 0 else np.nan
     asym = phase_asymmetry(time, flat, inj.period, inj.t0)
 
