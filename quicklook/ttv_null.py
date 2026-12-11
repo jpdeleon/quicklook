@@ -56,6 +56,16 @@ class NullResult:
     injection_statistics: tuple[float, ...]
     n_requested: int
 
+    control_methods: tuple[str, ...] = ()
+
+    @property
+    def n_controls(self):
+        return int(np.isfinite(self.control_statistics).sum())
+
+    @property
+    def status(self):
+        return "tested" if self.n_controls or self.n_injections else "untested"
+
     def _valid_injections(self) -> np.ndarray:
         values = np.asarray(self.injection_statistics, dtype=float)
         return values[np.isfinite(values)]
@@ -134,6 +144,7 @@ def empirical_null(
     timer: Timer,
     n_injections: int = DEFAULT_INJECTIONS,
     rng=None,
+    control_timer: Optional[Timer] = None,
 ) -> NullResult:
     """Time off-phase controls and constant-period injections with ``timer``.
 
@@ -149,15 +160,29 @@ def empirical_null(
     t, f = time[keep], flux[keep]
     e = None if error is None else np.asarray(error, float)[keep]
 
-    controls = tuple(
-        null_statistic(timer(t, f, e, period, t0 + phase * period)) for phase in CONTROL_PHASES
-    )
+    controls, methods = [], []
+    for phase in CONTROL_PHASES:
+        epoch = t0 + phase * period
+        statistic_control = null_statistic(timer(t, f, e, period, epoch))
+        method = "transit_fit"
+        if not np.isfinite(statistic_control) and control_timer is not None:
+            statistic_control = null_statistic(control_timer(t, f, e, period, epoch))
+            method = "timing_score"
+        controls.append(statistic_control)
+        methods.append(method if np.isfinite(statistic_control) else "untested")
     injected = []
     for u in injection_phases(n_injections, period, gap + delta + duration, rng):
         t0_inj = t0 + u * period
         f_inj = _inject(t, f, period, t0_inj, duration, depth)
         injected.append(null_statistic(timer(t, f_inj, e, period, t0_inj)))
-    return NullResult(float(statistic), CONTROL_PHASES, controls, tuple(injected), n_injections)
+    return NullResult(
+        float(statistic),
+        CONTROL_PHASES,
+        tuple(controls),
+        tuple(injected),
+        n_injections,
+        tuple(methods),
+    )
 
 
 # --- nuisance diagnostics -----------------------------------------------------------
@@ -188,6 +213,8 @@ def oc_rank_correlation(oc, x):
     oc, x = np.asarray(oc, float), np.asarray(x, float)
     ok = np.isfinite(oc) & np.isfinite(x)
     if ok.sum() < MIN_CORRELATION_POINTS:
+        return np.nan, np.nan
+    if not np.ptp(x[ok]) or not np.ptp(oc[ok]):
         return np.nan, np.nan
     rho, p = stats.spearmanr(oc[ok], x[ok])
     return float(rho), float(p)

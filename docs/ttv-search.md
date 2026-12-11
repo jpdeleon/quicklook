@@ -353,6 +353,11 @@ These fields are added to `*_tls.h5`:
 | `ttv_oc_slope_rho`, `ttv_oc_slope_p`, `ttv_oc_curvature_rho`, `ttv_oc_curvature_p` | Spearman correlation of the O−C with the out-of-transit raw-flux slope and curvature at each transit |
 | `ttv_oc_rotation_p` | F-test p-value for O−C following a sinusoid in the rotation phase (NaN without a rotation period) |
 | `ttv_null_ran` | True if `--ttv-null` ran (only on a raw detection) |
+| `ttv_null_status`, `ttv_null_n_controls` | `not_run`, `untested` or `tested`, and the number of finite off-phase statistics (0–3) |
+| `ttv_null_control_methods` | For each phase, `transit_fit`, `timing_score` or `untested` |
+| `ttv_fixed_shape` | Whether GP timing fixed the folded depth and the ephemeris duration |
+| `ttv_local_slopes`, `ttv_local_curvatures`, `ttv_rotation_phases` | Per timed epoch, relative flux per day, relative flux per day² and rotation phase (fractional part of mid-time divided by the rotation period). Unavailable values are NaN. |
+| `ttv_oc_depth_rho`, `ttv_oc_depth_p`, `ttv_oc_rotation_phase_rho`, `ttv_oc_rotation_phase_p` | Spearman correlations with the saved depths and phases. Constant depth gives NaN. The rotation veto uses the circular sinusoid test. |
 | `ttv_null_statistic` | The real test statistic: the larger of `ttv_pvalue` and `ttv_pvalue_robust` |
 | `ttv_null_fap`, `ttv_null_n_injections`, `ttv_null_n_requested` | Empirical false-alarm probability (1 + k)/(1 + n), usable injections, injections requested |
 | `ttv_null_injection_statistics`, `ttv_null_injection_reaches` | Statistic of each injection (NaN if < 3 timed), and whether any is as significant as the real one |
@@ -386,6 +391,19 @@ The timing method is the real one: gp-joint reuses the rotation covariance
 learned for the real fit (learned once), and the trapezoid fits reuse the
 real β. The injections use a fixed random seed, so reruns are identical.
 
+A GP transit fit requires a detectable dip. If it cannot time three distinct
+off-phase epochs, Quicklook checks each covered window for a flux difference
+between the expected ingress and egress. It projects the flux onto the timing
+derivative of the fitted template using the same GP covariance. The resulting
+offsets and errors test whether variability can mimic a timing pattern even in
+the absence of a dip. This fallback applies only to controls. Windows need
+coverage of both edges and a local baseline. Each control records its method.
+
+A requested null with zero usable controls and zero usable injections is
+`untested` and blocks a vetted detection. The raw verdict is preserved.
+Either a usable control or a usable injection gives `tested`; inspect both
+counts to see which evidence contributed. The FAP is NaN without injections.
+
 When the null ran, the detection is also rejected if the O−C rank-correlates
 with the out-of-transit flux slope (p < 0.01), the signature of spot-driven
 shifts (Holczer et al. 2015), or follows the rotation phase (F-test p < 0.01).
@@ -400,6 +418,21 @@ Limits: random-phase injections do not test variability locked to the transit
 phase (an orbital period near a multiple of the rotation period; see
 `ttv_rotation_alias`). Each control and injection costs one timing fit, so N = 20 adds 23 fits to the
 TTV step; it runs only for raw detections.
+
+### Worked example on Kepler photometry
+
+The figure uses the repository's KIC 6184894 Q15 photometry with an injected
+2.8-day transit train and a sinusoidal timing variation of 17.3 minutes.
+The upper panel shows the fitted O−C and one-sigma errors. Below, the three
+diamonds correspond to phases 0.25, 0.5 and 0.75. None of the 20 constant-period
+injections reached the observed statistic, giving an empirical FAP of 1/21.
+The phase-0.25 transit-fit control nevertheless crossed the veto threshold.
+The phase-0.75 control used the timing-score fallback.
+
+![Fitted timing residuals and the three off-phase and twenty injection control statistics on Kepler Q15 photometry](img/ttv-gp-null-example.png)
+
+Reproduce the figure from the repository root with
+`OPENBLAS_NUM_THREADS=1 python -m scripts.plot_ttv_null_example`.
 
 ## Validation on young planets
 
@@ -470,6 +503,18 @@ a time (TOI-1408 c, for example, is 87 ppm deep). Those need a search that
 stacks transits along a non-linear ephemeris (QATS) or a photodynamical model.
 
 ### Joint rotation-GP timing on variable stars
+
+GP timing removes upward outliers from each likelihood window before fitting.
+The cutoff is six times the larger of the window's robust scatter (scaled MAD)
+and the cadence's flux error above the window median. The same rule applies to
+controls and injections.
+
+With `--ttv-fixed-shape`, the duration comes from the ephemeris being timed.
+Quicklook estimates one depth from an exposure-integrated trapezoid on the
+folded, flattened flux, then holds both values fixed while fitting each
+mid-time on the raw flux with its local GP baseline. Large timing excursions
+can smear the fold and bias this depth. The default shared-shape fit estimates
+depth and duration jointly with the mid-times.
 
 Combine `--flatten-method gp-joint` and `--ttv-search` to fit transit times
 on raw photometry at native cadence, including 20 s observations. The timing

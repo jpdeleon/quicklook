@@ -6,7 +6,7 @@ from typing import NamedTuple
 import numpy as np
 from loguru import logger
 from scipy import stats
-from scipy.optimize import minimize
+from scipy.optimize import minimize, minimize_scalar
 from transitleastsquares.gp import RotationBaseline
 
 from .ttv import (
@@ -39,6 +39,24 @@ def integrated_trapezoid(time, center, duration, exposure):
         return np.where(z < 0, area, duration - ingress - area)
 
     return (primitive(x + exposure / 2) - primitive(x - exposure / 2)) / exposure
+
+
+def folded_depth(time, flux, period, t0, duration, exposure):
+    """Fit a single depth and constant continuum to the folded, flattened flux."""
+    t, f = np.asarray(time, float), np.asarray(flux, float)
+    phase = (t - t0 + period / 2) % period - period / 2
+    use = np.isfinite(f) & (abs(phase) <= 1.5 * duration)
+    if use.sum() < 2:
+        return np.nan
+    if exposure is None or not np.isfinite(exposure) or exposure <= 0:
+        intervals = np.diff(np.unique(t[np.isfinite(t)]))
+        if not intervals.size:
+            return np.nan
+        exposure = np.median(intervals)
+    model = integrated_trapezoid(phase[use], 0, duration, exposure)
+    design = np.column_stack((np.ones(len(model)), -model))
+    coeff, _, rank, _ = np.linalg.lstsq(design, f[use], rcond=None)
+    return coeff[1] / coeff[0] if rank == 2 and coeff[0] > 0 else np.nan
 
 
 @dataclass
@@ -159,6 +177,12 @@ def _windows(time, flux, error, centers, half, baseline):
         region = slice(*np.searchsorted(time, [center - half, center + half]))
         t, y, dy = time[region] - center, flux[region], error[region]
         if len(t) >= _MIN_POINTS:
+            # Window-local upper clipping preserves dips and the original cadence gaps.
+            median = np.median(y)
+            scatter = 1.4826 * np.median(abs(y - median))
+            keep = y <= median + 6 * np.maximum(scatter, dy)
+            t, y, dy = t[keep], y[keep], dy[keep]
+        if len(t) >= _MIN_POINTS:
             yield _Window(n, t, y, dy, baseline.log_likelihood(t, y, dy))
 
 
@@ -236,7 +260,94 @@ def _learn_baseline(time, flux, error, period, t0, duration, delta, exposure):
     return time, flux, error, exposure, baseline
 
 
-def _time_epochs(time, flux, error, period, t0, duration, delta, exposure, baseline):
+def _fixed_epoch(w, cost, depth, duration, limit, cadence, threshold, baseline):
+    """Find a covered likelihood minimum for a transit of known depth and duration."""
+    grid = np.linspace(-limit, limit, max(5, int(np.ceil(24 * limit)) + 1))
+    values = [
+        cost(w, depth, 1, x) if _covered(w.time, x * duration, duration, cadence) else np.inf
+        for x in grid
+    ]
+    i = int(np.argmin(values))
+    if i == 0 or i == len(grid) - 1 or not np.isfinite(values[i]):
+        return None
+
+    def objective(x):
+        return cost(w, depth, 1, x)
+
+    fit = minimize_scalar(objective, bounds=(grid[i - 1], grid[i + 1]), method="bounded")
+    shift = fit.x
+    snr = np.sqrt(max(0.0, -2 * fit.fun))
+    if (
+        not fit.success
+        or abs(shift) >= _EDGE_FRACTION * limit
+        or snr < threshold
+        or not _covered(w.time, shift * duration, duration, cadence)
+    ):
+        return None
+    h = 1e-3
+    info = (objective(shift + h) + objective(shift - h) - 2 * fit.fun) / h**2
+    if info <= 0:
+        return None
+    zero = baseline.log_likelihood(w.time, np.ones_like(w.flux), w.error)
+    scale = _noise_scale(2 * (zero - w.null + fit.fun), len(w.time) - 2)
+    err = duration * np.sqrt(scale / info)
+    if _usable_tc_err(err, limit * duration):
+        return shift * duration, err, snr
+    return None
+
+
+def _control_scores(t, f, e, period, t0, duration, depth, delta, exposure, baseline):
+    """Test ingress/egress asymmetry at covered off-phase epochs, including empty ones.
+
+    The derivative of the exposure-integrated template converts a flux asymmetry
+    to a timing offset. Around the no-dip model the GP likelihood is exactly
+    quadratic in this coefficient. These are control scores, not transit times.
+    """
+    if len(t) < _MIN_POINTS:
+        return ()
+    cadence = np.median(np.diff(t))
+    centers = [(n, t0 + n * period) for n in np.unique(np.rint((t - t0) / period).astype(int))]
+    half = _window_half(delta, duration, period)
+    times = []
+    for w in _windows(t, f, e, centers, half, baseline):
+        if not _covered(w.time, 0, duration, cadence):
+            continue
+        h = 0.001 * duration
+        template = (
+            depth
+            * (
+                integrated_trapezoid(w.time, h, duration, exposure)
+                - integrated_trapezoid(w.time, -h, duration, exposure)
+            )
+            / 0.002
+        )
+        # A timing contrast needs coverage at both ingress and egress.
+        if not (np.any(template > depth * 1e-6) and np.any(template < -depth * 1e-6)):
+            continue
+        plus = baseline.log_likelihood(w.time, w.flux + template, w.error)
+        minus = baseline.log_likelihood(w.time, w.flux - template, w.error)
+        info = 2 * w.null - plus - minus
+        if not np.isfinite(info) or info <= 0:
+            continue
+        shift = (plus - minus) / (2 * info)
+        zero = baseline.log_likelihood(w.time, np.ones_like(w.flux), w.error)
+        scale = _noise_scale(2 * (zero - w.null) - info * shift**2, len(w.time) - 2)
+        times.append(
+            TransitTime(
+                w.epoch,
+                t0 + w.epoch * period + duration * shift,
+                duration * np.sqrt(scale / info),
+                duration,
+                depth,
+                np.nan,
+            )
+        )
+    return times
+
+
+def _time_epochs(
+    time, flux, error, period, t0, duration, delta, exposure, baseline, fixed_depth=None
+):
     """Shared-shape timing of every covered epoch with a fixed rotation covariance.
 
     Returns a tuple of accepted ``TransitTime``, or None when no epoch reaches
@@ -273,6 +384,22 @@ def _time_epochs(time, flux, error, period, t0, duration, delta, exposure, basel
     epoch = np.rint((time - t0) / period).astype(int)
     centers = [(n, t0 + n * period) for n in np.unique(epoch)]
     half = _window_half(delta, duration, period)
+    if fixed_depth is not None:
+        times = []
+        if not (np.isfinite(fixed_depth) and fixed_depth > 0):
+            return ()
+        for w in _windows(time, flux, error, centers, half, baseline):
+            fit = _fixed_epoch(
+                w, cost, fixed_depth / depth_scale, duration, limit, cadence, threshold, baseline
+            )
+            if fit is not None:
+                shift, err, snr = fit
+                times.append(
+                    TransitTime(
+                        w.epoch, t0 + w.epoch * period + shift, err, duration, fixed_depth, snr
+                    )
+                )
+        return tuple(times)
     windows, guesses = [], []
     for w in _windows(time, flux, error, centers, half, baseline):
         best = _seed(w, cost, limit, duration, cadence, threshold)
@@ -306,7 +433,7 @@ def _time_epochs(time, flux, error, period, t0, duration, delta, exposure, basel
     return tuple(m for m in measured if m is not None)
 
 
-def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
+def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure, fixed_depth=None):
     """Fit one depth and duration and a time per epoch; return times and plotting flux.
 
     Timing uncertainties are the marginal Laplace errors of the joint shape/time
@@ -318,7 +445,9 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
     if learned is None:
         return (), None
     time, flux, error, exposure, baseline = learned
-    times = _time_epochs(time, flux, error, period, t0, duration, delta, exposure, baseline)
+    times = _time_epochs(
+        time, flux, error, period, t0, duration, delta, exposure, baseline, fixed_depth
+    )
     if times is None:
         return (), None
     epoch = np.rint((time - t0) / period).astype(int)
@@ -330,14 +459,18 @@ def fit_gp_times(time, flux, error, period, t0, duration, delta, exposure):
     return times, (time, flux - trend + 1)
 
 
-def make_gp_timer(time, flux, error, period, t0, duration, delta, exposure):
+def make_gp_timer(
+    time, flux, error, period, t0, duration, delta, exposure, fixed_depth=None, control_shape=None
+):
     """A reusable gp-joint ``Timer`` for ``ttv_null``, with the rotation GP learned once.
 
     The rotation covariance is learned outside the real ephemeris's timing
     windows, as in ``fit_gp_times``, and then held fixed while the timer is
     called at shifted epochs or on injected flux. Returns ``(timer, (time,
     flux, error))`` with the prepared arrays to pass to it, or None when
-    ``fit_gp_times`` would time nothing for lack of cadences.
+    ``fit_gp_times`` would time nothing for lack of cadences. With
+    ``control_shape=(duration, depth)``, also return the timing-score function
+    as the third element, sharing the same covariance.
     """
     learned = _learn_baseline(time, flux, error, period, t0, duration, delta, exposure)
     if learned is None:
@@ -347,7 +480,13 @@ def make_gp_timer(time, flux, error, period, t0, duration, delta, exposure):
     def timer(t, f, e, p, t0_new):
         if len(t) < _MIN_POINTS:
             return ()
-        times = _time_epochs(t, f, e, p, t0_new, duration, delta, exposure, baseline)
+        times = _time_epochs(t, f, e, p, t0_new, duration, delta, exposure, baseline, fixed_depth)
         return times or ()
 
+    if control_shape is not None:
+
+        def control(t, f, e, p, epoch):
+            return _control_scores(t, f, e, p, epoch, *control_shape, delta, exposure, baseline)
+
+        return timer, (time, flux, error), control
     return timer, (time, flux, error)

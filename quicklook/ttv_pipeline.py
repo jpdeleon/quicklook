@@ -42,6 +42,7 @@ from quicklook.ttv import (
 from quicklook.qats import QATS_FIT_FRACTION, covered_epoch_count, qats
 from quicklook.ttv_local import LocalTTVResult, run_local_ttv
 from quicklook.ttv_null import (
+    CONTROL_PHASES,
     ROTATION_PVALUE_MAX,
     SLOPE_PVALUE_MAX,
     NullResult,
@@ -108,6 +109,8 @@ class TTVMixin:
     ttv_local: Optional[LocalTTVResult] = None
     ttv_injections: int = 10
     ttv_null_injections: int = 0  # --ttv-null: injections for the empirical null; 0 = off
+    ttv_fixed_shape: bool = False
+    _ttv_fixed_depth: Optional[float] = None
     ttv_null: Optional[NullResult] = None
     ttv_oc_slope: tuple = (np.nan, np.nan)  # Spearman (rho, p) of O-C vs local flux slope
     ttv_oc_curvature: tuple = (np.nan, np.nan)
@@ -195,9 +198,14 @@ class TTVMixin:
         self.ttv_snr_min = snr_threshold(self.ttv_delta, duration)
         flat_time, flat_flux = time, flux
         if getattr(self, "flatten_method", None) == "gp-joint":
-            from quicklook.ttv_gp import fit_gp_times
+            from quicklook.ttv_gp import fit_gp_times, folded_depth
 
             lc = self.raw_lc
+            self._ttv_fixed_depth = (
+                folded_depth(time, flux, period, t0, duration, self._exposure_days())
+                if self.ttv_fixed_shape
+                else None
+            )
             self.ttv_times, detrended = fit_gp_times(
                 lc.time.value,
                 lc.flux.value,
@@ -207,6 +215,7 @@ class TTVMixin:
                 duration,
                 self.ttv_delta,
                 self._exposure_days(),
+                fixed_depth=self._ttv_fixed_depth,
             )
             if detrended is not None:  # else plot the flattened curve passed in
                 time, flux = detrended
@@ -238,8 +247,8 @@ class TTVMixin:
 
     # --- empirical null (--ttv-null) -------------------------------------------------
 
-    def _null_timer(self, time, flux, period, t0, duration):
-        """``(timer, (time, flux, error))`` for ``empirical_null``; ``(None, None)`` if unusable.
+    def _null_timer(self, time, flux, period, t0, duration, control_shape):
+        """Return the timer, prepared arrays and optional off-phase score function.
 
         The timer repeats the real fit: gp-joint on the raw flux with the rotation
         covariance held fixed, otherwise trapezoid fits on the flattened flux with
@@ -258,14 +267,16 @@ class TTVMixin:
                 duration,
                 self.ttv_delta,
                 self._exposure_days(),
+                fixed_depth=self._ttv_fixed_depth,
+                control_shape=control_shape,
             )
-            return (None, None) if made is None else made
+            return (None, None, None) if made is None else made
         beta, delta = self.ttv_beta, self.ttv_delta
 
         def timer(t, f, e, p, t0_new):
             return inflate_errors(fit_transit_times(t, f, p, t0_new, duration, delta), beta)
 
-        return timer, (np.asarray(time, float), np.asarray(flux, float), None)
+        return timer, (np.asarray(time, float), np.asarray(flux, float), None), None
 
     def _run_null(self, time, flux, period, t0, duration) -> Optional[NullResult]:
         """Off-phase controls and constant-period injections for a raw detection.
@@ -276,12 +287,21 @@ class TTVMixin:
         n = int(getattr(self, "ttv_null_injections", 0) or 0)
         if n <= 0 or self.ttv_stats is None or not self.ttv_stats.detected:
             return None
-        timer, arrays = self._null_timer(time, flux, period, t0, duration)
-        if timer is None:
-            logger.warning("TTV null: no usable light curve for the controls; skipped.")
-            return None
         depth = float(np.median([tt.depth for tt in self.ttv_times]))
         fitted_duration = float(np.median([tt.duration for tt in self.ttv_times]))
+        timer, arrays, control = self._null_timer(
+            time, flux, period, t0, duration, (fitted_duration, depth)
+        )
+        if timer is None:
+            logger.warning("TTV null untested: no usable light curve.")
+            return NullResult(
+                null_statistic(self.ttv_times),
+                CONTROL_PHASES,
+                (np.nan,) * len(CONTROL_PHASES),
+                (),
+                n,
+                ("untested",) * len(CONTROL_PHASES),
+            )
         null = empirical_null(
             *arrays,
             period,
@@ -292,19 +312,22 @@ class TTVMixin:
             null_statistic(self.ttv_times),
             timer,
             n_injections=n,
+            control_timer=control,
             rng=np.random.default_rng(NULL_SEED),
         )
-        if self.verbose:
+        if self.verbose or null.status == "untested":
             controls = ", ".join(f"{s:.2g}" for s in null.control_statistics)
             logger.info(
-                f"TTV null: empirical FAP {null.fap:.2g} from {null.n_injections}/{n} "
-                f"injections; off-phase control p-values [{controls}]"
+                f"TTV null {null.status}: empirical FAP {null.fap:.2g} from {null.n_injections}/{n} "
+                f"injections; {null.n_controls}/{len(CONTROL_PHASES)} usable off-phase control p-values [{controls}]"
             )
         return null
 
     def _measure_oc_slopes(self, duration):
         """Rank correlation of the O-C with the raw flux slope and curvature at each transit."""
         self.ttv_oc_slope = self.ttv_oc_curvature = (np.nan, np.nan)
+        self.ttv_local_slopes = np.full(len(self.ttv_times), np.nan)
+        self.ttv_local_curvatures = self.ttv_local_slopes.copy()
         stats, lc = self.ttv_stats, getattr(self, "raw_lc", None)
         if stats is None or stats.ephemeris is None or lc is None:
             return
@@ -313,6 +336,7 @@ class TTVMixin:
         flux = flux / np.nanmedian(flux)
         half = self.ttv_delta + SLOPE_WINDOW_DURATIONS * duration
         slope, curvature = local_slopes(time, flux, self.ttv_times, duration, half)
+        self.ttv_local_slopes, self.ttv_local_curvatures = slope, curvature
         self.ttv_oc_slope = oc_rank_correlation(stats.oc, slope)
         self.ttv_oc_curvature = oc_rank_correlation(stats.oc, curvature)
 
@@ -322,6 +346,8 @@ class TTVMixin:
         if null is None:
             return []
         reasons = []
+        if null.status == "untested":
+            reasons.append("empirical null untested: no usable controls or injections")
         if null.control_fires:
             reasons.append("an off-phase control also rejects a linear ephemeris")
         if null.injection_reaches:
@@ -340,6 +366,11 @@ class TTVMixin:
     def _null_values(self) -> dict:
         null = self.ttv_null
         values = {
+            "ttv_fixed_shape": self.ttv_fixed_shape,
+            "ttv_local_slopes": getattr(self, "ttv_local_slopes", np.array([])),
+            "ttv_local_curvatures": getattr(self, "ttv_local_curvatures", np.array([])),
+            "ttv_null_status": "not_run" if null is None else null.status,
+            "ttv_null_n_controls": 0 if null is None else null.n_controls,
             "ttv_null_ran": null is not None,
             "ttv_oc_slope_rho": float(self.ttv_oc_slope[0]),
             "ttv_oc_slope_p": float(self.ttv_oc_slope[1]),
@@ -358,6 +389,7 @@ class TTVMixin:
             ttv_null_control_phases=np.asarray(null.control_phases, dtype=float),
             ttv_null_control_statistics=np.asarray(null.control_statistics, dtype=float),
             ttv_null_control_fires=null.control_fires,
+            ttv_null_control_methods=null.control_methods,
         )
         return values
 
@@ -449,6 +481,22 @@ class TTVMixin:
                     abs(period - n * prot) <= ROTATION_ALIAS_TOL * n * prot
                     for n in ROTATION_ALIAS_HARMONICS
                 )
+        tcs = np.array([t.tc for t in self.ttv_times])
+        prot = self._rotation_period()
+        phases = (tcs / prot) % 1 if prot is not None else np.full(len(tcs), np.nan)
+        oc = getattr(stats, "oc", None)
+        for name, values in (
+            ("depth", [t.depth for t in self.ttv_times]),
+            ("rotation_phase", phases),
+        ):
+            rho, p = (
+                oc_rank_correlation(oc, values)
+                if oc is not None and len(oc) == len(values)
+                else (np.nan, np.nan)
+            )
+            self.tls_results[f"ttv_oc_{name}_rho"] = rho
+            self.tls_results[f"ttv_oc_{name}_p"] = p
+        self.tls_results["ttv_rotation_phases"] = phases
         self.ttv_spot_crossing = self._spot_crossing_drives_ttv() if raw else None
         self.ttv_oc_rotation_p = self._oc_rotation_pvalue()
         null_reasons = self._null_rejections() if raw else []

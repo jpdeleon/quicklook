@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+* Report empirical TTV null coverage and withhold vetted detections when the null is untested. GP timing adds off-phase timing scores, upper flare clipping, fixed-shape timing and per-epoch nuisance diagnostics (#105).
+
 ## [1.16.0](https://github.com/jpdeleon/quicklook/compare/v1.15.0...v1.16.0) (2026-12-06)
 
 
