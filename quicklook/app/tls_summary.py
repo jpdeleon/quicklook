@@ -27,11 +27,12 @@ import numpy as np
 from loguru import logger
 
 from quicklook import h5io
+from quicklook.tls_depth import result_depth_ppt
 from quicklook.pipelines import HLSP_PIPELINES
 
 # Bump whenever ``extract_fields`` changes what it stores, so rows cached by
 # an older version are re-extracted instead of being served stale.
-FIELDS_VERSION = 6
+FIELDS_VERSION = 7
 _VERSION_KEY = "_v"
 
 TLS_GLOB = "*_tls.h5"
@@ -59,6 +60,8 @@ SUMMARY_DATASET_KEYS = (
     "odd_even_mismatch",
     "distinct_transit_count",
     "depth",
+    "depth_fraction",
+    "depth_ppt",
     "Prot_gls",
     "amp_gls",
     "power_gls",
@@ -177,7 +180,6 @@ def extract_fields(data: dict[str, Any], stem: str) -> dict[str, Any]:
         # A hint, not a hard claim: older files did not save exptime.
         exptime = _SPOC_SHORT_CADENCE_S
 
-    depth = coerce_scalar(data.get("depth"))
     duration_days = coerce_scalar(data.get("duration"))
     fields = {
         "toi": coerce_scalar(data.get("toiid")),
@@ -195,7 +197,7 @@ def extract_fields(data: dict[str, Any], stem: str) -> dict[str, Any]:
         "FAP": coerce_scalar(data.get("FAP")),
         "odd_even": coerce_scalar(data.get("odd_even_mismatch")),
         "n_tr": coerce_scalar(data.get("distinct_transit_count")),
-        "depth_ppt": (1 - depth) * 1e3 if depth is not None else None,
+        "depth_ppt": result_depth_ppt(data),
         "Prot_gls": _first(data.get("Prot_gls")),
         "amp_gls": _first(data.get("amp_gls")),
         "power_gls": _first(data.get("power_gls")),

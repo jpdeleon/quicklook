@@ -113,6 +113,7 @@ def search(lc, flux_err, power_kwargs, segment_gap=None, edge_cutoff=0.0):
     # on the GP's binned grid, and plot.py falls back to the folded template.
     values.update(
         period_uncertainty=abs(period_uncertainty(peak.periods, peak.power)),
+        depth_fraction=peak.depth,
         rp_rs=np.sqrt(peak.depth),
         per_transit_count=counts,
         transit_depths=depths,

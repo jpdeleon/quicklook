@@ -25,6 +25,7 @@ from quicklook.utils import (
     TESS_pix_scale,
 )
 from quicklook.measure import find_contours
+from quicklook.tls_depth import legacy_depth_fraction
 from loguru import logger
 
 __all__ = [
@@ -127,12 +128,11 @@ def _plot_binned_phase_lc(lc, x_transform, bin_mins, ax, **kwargs):
 
 def _get_frac_depth(tls_results):
     """Extract fractional transit depth delta in [0, 0.5] from various tls_results formats."""
+    if isinstance(tls_results, dict) and "depth_fraction" in tls_results:
+        return float(tls_results["depth_fraction"])
     if hasattr(tls_results, "depth") or (isinstance(tls_results, dict) and "depth" in tls_results):
         raw_depth = tls_results["depth"] if isinstance(tls_results, dict) else tls_results.depth
-        depth_val = float(np.atleast_1d(_as_values(raw_depth))[0])
-        if depth_val > 1.0:
-            depth_val = depth_val / 1e3
-        return depth_val if depth_val < 0.5 else 1.0 - depth_val
+        return legacy_depth_fraction(np.atleast_1d(_as_values(raw_depth))[0])
     return 0.0
 
 
