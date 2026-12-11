@@ -180,7 +180,58 @@ class SingleEventMixin:
         self._store_single_event_results()
         if self.verbose:
             self._log_single_event_results()
+        self.run_monotools_posterior()
         return res
+
+    def run_monotools_posterior(self):
+        """MonoTools period posterior for a mono or duo target (``--monotools``).
+
+        Stores ``monotools_status`` (``ok``, ``unavailable`` or ``failed``) and,
+        on success, the ``monotools_p_*`` summary. A missing package or a
+        failed fit is logged and leaves the rest of the run untouched.
+        """
+        if not getattr(self, "monotools", False):
+            return None
+        if self.event_class not in ("mono", "duo"):
+            logger.info(f"MonoTools: skipped, class is {self.event_class}.")
+            self.tls_results["monotools_status"] = "skipped"
+            return None
+        from quicklook.monotools_adapter import (
+            MonoToolsUnavailable,
+            build_planet_dict,
+            run_monotools,
+        )
+
+        density = self.stellar_density or stellar_density(self.exofop_data)
+        planet = build_planet_dict(self.event_class, self.unexplained_events, self.duo)
+        lc = self.raw_lc
+        try:
+            post = run_monotools(
+                getattr(self, "ticid", 0) or 0,
+                lc.time.value,
+                lc.flux.value / np.nanmedian(lc.flux.value),
+                lc.flux_err.value / np.nanmedian(lc.flux.value),
+                planet,
+                self.event_class,
+                rho_star=None if density.is_prior else density.value,
+                savefileloc=getattr(self, "outdir", None),
+            )
+        except MonoToolsUnavailable as exc:
+            logger.warning(str(exc))
+            self.tls_results["monotools_status"] = "unavailable"
+            return None
+        except Exception as exc:  # a MonoTools/PyMC failure must not end the run
+            logger.error(f"MonoTools fit failed: {type(exc).__name__}: {exc}")
+            self.tls_results["monotools_status"] = "failed"
+            return None
+        self.tls_results["monotools_status"] = "ok"
+        for key, val in post.as_results().items():
+            self.tls_results[key] = val
+        logger.info(
+            f"MonoTools period posterior: P = {post.median:.2f} "
+            f"(+{post.upper - post.median:.2f}/-{post.median - post.lower:.2f}) d"
+        )
+        return post
 
     def _raw_normalised(self):
         t = np.asarray(self.raw_lc.time.value, dtype=float)

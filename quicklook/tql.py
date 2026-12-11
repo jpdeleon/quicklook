@@ -455,6 +455,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         cancel_check=None,
         neighbor_check: bool = True,
         single_event_search: bool = False,
+        monotools: bool = False,
         ttv_search: bool = False,
         ttv_window: float | None = None,
         ttv_null_injections: int = 0,
@@ -519,6 +520,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         self.min_sde_iterative = min_sde_iterative
         self.max_planets = max_planets
         self.single_event_search = single_event_search
+        self.monotools = monotools
         self.ttv_search = ttv_search
         self.ttv_window = ttv_window
         self.ttv_null_injections = int(ttv_null_injections)

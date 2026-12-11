@@ -213,13 +213,46 @@ The GUI's TLS summary page shows `Class`, `N_ev`, `P_min [d]` and `N_alias`
 columns, plus `SE win [d]` (the single-event detrending window), which can be
 sorted and filtered (e.g. type `duo` under Class).
 
+## Period posteriors with MonoTools (optional)
+
+The alias weights above are a ranking, not a posterior. For a real period
+posterior, `--monotools` (with `--single-event-search`) hands the strongest
+mono or duo detection to [MonoTools](https://github.com/hposborn/MonoTools)
+(Osborn et al. 2022), which fits a transit model with the period marginalised
+over the gaps a mono allows or over the ΔT/n aliases of a duo, using the
+stellar density as a prior. MonoTools 1.0.0 requires Lightkurve 1.11 and SciPy 1.12. Install it in a separate
+environment and point Quicklook to its Python executable:
+
+```sh
+uv venv --python 3.10 ~/.venvs/monotools
+uv pip install --python ~/.venvs/monotools/bin/python 'MonoTools==1.0.0' 'setuptools<81'
+export QUICKLOOK_MONOTOOLS_PYTHON="$HOME/.venvs/monotools/bin/python"
+```
+
+MonoTools 1.0.0 raises a `NameError` in `compute_period_gaps` for a mono
+transit on a continuously observed sector. A two-sector duo smoke test also
+raised a cadence-key `KeyError` in MonoTools' `init_GP` for a short light
+curve. Quicklook records `failed` for these fits. Sampling takes minutes per target. Without the package, or if the fit fails,
+the run continues and `monotools_status` records why.
+
+| Key | Meaning |
+|---|---|
+| `monotools_status` | `ok`, `unavailable` (not installed), `failed` or `skipped` (not mono/duo) |
+| `monotools_p_median`, `monotools_p_lower`, `monotools_p_upper` | Weighted 50th, 16th and 84th percentiles of the period (days) |
+| `monotools_alias_periods`, `monotools_alias_probs` | Per period gap (mono) or alias (duo): median period and posterior probability |
+
+The adapter (`quicklook/monotools_adapter.py`) follows the `pymc` branch API
+(`lightcurve.multilc.stack`, `fit.monoModel.add_mono`/`add_duo`,
+`sample_model`, `trace.posterior["per_00"]` and `["logprob_marg_00"]`); its
+tests use a stub module, so check it against your installed MonoTools version.
+
 ## Caveats
 
 - A single transit gives only a lower limit on the period, never a TLS period.
 - Alias weights are a ranking, not a posterior: they assume uniform impact
   parameter, a simple eccentricity tail and the catalogue stellar density
   (or the broad prior, which flattens the ranking, when ExoFOP has none).
-  A full period posterior is step 4 of #42.
+  For a posterior, use `--monotools` (see above).
 - Hard quality-flag masking already removes momentum-dump cadences, so they
   show up as gaps; check `single_event_dist_to_gap` for events close to one.
 - No detrending separates a long transit from variability on similar
