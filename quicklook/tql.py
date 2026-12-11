@@ -14,7 +14,7 @@ from pathlib import Path
 from time import time as timer
 from loguru import logger
 from importlib.resources import files
-from quicklook.exceptions import NoDataError, InvalidInputError, PipelineError
+from quicklook.exceptions import NoDataError, InvalidInputError
 import matplotlib.pyplot as pl
 import numpy as np
 import pandas as pd
@@ -2123,16 +2123,27 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             df = run_grid(time, flux, window_lengths, injections, method=self.flatten_method)
 
             # Select optimal window
-            self.window_length, _ = select_best_window(df)
-            if self.window_length is None:
-                raise PipelineError(
-                    "No detrending window passed injection recovery. Specify a positive window length."
-                )
+            best_window, _ = select_best_window(df)
             self.window_search_seed = WINDOW_SEARCH_SEED
-            logger.info(
-                f"Best window length: {self.window_length:.1f} d using {self.flatten_method}."
-            )
-            self.window_length_opt = self.window_length
+            self.window_search_failed = best_window is None
+            if self.window_search_failed:
+                # Noisy light curves can fail every injection-recovery cut.
+                # The widest window (3x the longest injected duration) is the
+                # one least likely to distort a real transit, so use it rather
+                # than abandoning the run, and flag it in the saved result.
+                self.window_length = float(window_high)
+                self.window_length_opt = None
+                logger.warning(
+                    "No detrending window passed injection recovery; using the widest "
+                    f"window, {self.window_length:.2f} d. Pass a positive window length "
+                    "to choose one."
+                )
+            else:
+                self.window_length = best_window
+                self.window_length_opt = self.window_length
+                logger.info(
+                    f"Best window length: {self.window_length:.1f} d using {self.flatten_method}."
+                )
         else:
             self.window_length_opt = None
 
@@ -2710,6 +2721,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         self.tls_results["window_length"] = self.window_length
         if getattr(self, "window_search_seed", None) is not None:
             self.tls_results["window_search_seed"] = self.window_search_seed
+            self.tls_results["window_search_failed"] = bool(
+                getattr(self, "window_search_failed", False)
+            )
         if getattr(self, "adaptive_reason", None) is not None:
             self.tls_results["adaptive_reason"] = self.adaptive_reason
 
