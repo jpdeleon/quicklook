@@ -54,7 +54,7 @@ ql run --name TARGET [options]
 | `--pg-method METHOD` | `gls` | Periodogram method: `gls`, `ls`, or `bls` |
 | `--period-limits MIN MAX` | auto | TLS search range in days (the GLS rotation search keeps its full range) |
 | `--phase-xlim HALF_WIDTH` | auto | Phase half-width for transit/eclipse panels |
-| `--circumbinary-search` | off | Fit a detached eclipsing binary and search for individual dips in its residuals. Accepts `--eb-catalog` and repeatable `--lc-file` ([usage](circumbinary-search-proposal.md#single-target-usage)). |
+| `--circumbinary-search` | off | Fit a detached eclipsing binary and search for individual dips in its residuals. Accepts `--eb-catalog` and repeatable `--lc-file` ([usage](circumbinary-search.md)). |
 | `--single-event-search` | off | Also search for single transits and pair two into a duotransit, and classify the target as `none`/`mono`/`duo`/`periodic` (see [Single-transit search](single-transit.md)) |
 | `--ttv-null N` | 0 (off) | With `--ttv-search`, vet a TTV detection against an empirical null: off-phase controls at 0.25/0.5/0.75 in phase and N constant-period injections away from the real transits (~20 is typical). Also rejects O−C that follows the local flux slope or the rotation phase ([docs](ttv-search.md#empirical-null-for-active-stars)) |
 | `--ttv-window N` | 1 | With `--ttv-search`, search ±N transit durations around each predicted time (capped at 0.45 P; the default 1 is capped at 0.25 P) for large TTVs. The per-transit SNR cut rises with the width ([docs](ttv-search.md#large-ttvs)) |

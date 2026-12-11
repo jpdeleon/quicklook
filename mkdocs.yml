@@ -50,6 +50,10 @@ nav:
   - Single-transit Search: single-transit.md
   - TTV Search: ttv-search.md
   - TDV Search: tdv-search.md
+  - Circumbinary Search:
+      - Overview: circumbinary-search.md
+      - Design Notes: circumbinary-search-proposal.md
+      - Validation: circumbinary-validation.md
   - API Reference: api.md
   - Batch Processing: batch.md
   - FAQ: faq.md
