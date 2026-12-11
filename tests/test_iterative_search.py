@@ -369,3 +369,25 @@ def test_tls_only_preserves_existing_file_and_dotted_suffix(tmp_path):
         ql.check_output_file_exists()
     ql.suffix = "trial.2"
     assert result_paths(ql.check_output_file_exists())[1] != h5
+
+
+def test_stale_companion_figure_refused_before_publishing(tmp_path):
+    ql = object.__new__(TessQuickLook)
+    ql.target_name = "TIC1234"
+    ql.sector = 1
+    ql.cadence = "short"
+    ql.pipeline = "spoc"
+    ql.flux_type = "pdcsap"
+    ql.mask_ephem = False
+    ql.outdir = tmp_path
+    ql.savefig = True
+    ql.savetls = True
+    ql.overwrite = False
+    ql.suffix = None
+    fp = ql.check_output_file_exists()
+    stale = Path(str(fp) + "_ttv.png")
+    stale.touch()
+    with pytest.raises(FileExistsError, match="_ttv.png"):
+        ql.check_output_file_exists()
+    ql.overwrite = True
+    assert ql.check_output_file_exists() == fp

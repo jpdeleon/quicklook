@@ -13,7 +13,7 @@ import warnings
 from pathlib import Path
 from time import time as timer
 from loguru import logger
-from quicklook.output_files import result_paths, save_figure
+from quicklook.output_files import existing_outputs, result_paths, save_figure
 from importlib.resources import files
 from quicklook.exceptions import NoDataError, InvalidInputError
 import matplotlib.pyplot as pl
@@ -850,10 +850,11 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             fp = fp.with_name(fp.name + "_gp-joint")
         if self.suffix is not None:
             fp = fp.with_name(fp.name + f"_{self.suffix}")
-        png_file, h5_file = result_paths(fp)
-        for requested, path in ((self.savefig, png_file), (self.savetls, h5_file)):
-            if requested and not self.overwrite and path.exists():
-                raise FileExistsError(f"{path} already exists! Set overwrite=True.")
+        if not self.overwrite:
+            existing = existing_outputs(fp, figures=self.savefig, data=self.savetls)
+            if existing:
+                names = ", ".join(str(p) for p in existing)
+                raise FileExistsError(f"{names} already exists! Set overwrite=True.")
         return fp
 
     def query_simbad(self):
