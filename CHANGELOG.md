@@ -1,8 +1,39 @@
 # Changelog
 
-## Unreleased
+## [2.0.0](https://github.com/jpdeleon/quicklook/compare/v1.16.0...v2.0.0) (2026-12-11)
 
-* Report empirical TTV null coverage and withhold vetted detections when the null is untested. GP timing adds off-phase timing scores, upper flare clipping, fixed-shape timing and per-epoch nuisance diagnostics (#105).
+
+### ⚠ BREAKING CHANGES
+
+* new runs write tdv_* HDF5 keys and *_tdv.png / *_tdv_folds.png figures in place of precession_* and *_precession*.png. Code that reads precession_* keys from new outputs must switch to tdv_*.
+* the GUI keeps results, logs and jobs.db in `$XDG_DATA_HOME/quicklook/outputs` (default `~/.local/share/quicklook/outputs`) instead of `quicklook/app/static/outputs`. To keep an existing gallery and job history, copy the old directory and set `QUICKLOOK_OUTPUT_DIR` to the copy ([#117](https://github.com/jpdeleon/quicklook/pull/117)).
+
+### Features
+
+* draw a physical transit fit (b free) in the phase-folded panel ([#110](https://github.com/jpdeleon/quicklook/pull/110)) ([424e5c0](https://github.com/jpdeleon/quicklook/commit/424e5c0b249c2e3cd40fd1901e1e12cb56cc2cff))
+* empirical null for the TTV test on active stars (--ttv-null) ([#106](https://github.com/jpdeleon/quicklook/pull/106)) ([fdf5b1a](https://github.com/jpdeleon/quicklook/commit/fdf5b1a7dd9ca1190395fce65e078abc763f18b7))
+* keep the pre-rename precession modules as deprecated aliases ([017406c](https://github.com/jpdeleon/quicklook/commit/017406c839bfea5cf18c45bf6465b95241af9493)), closes [#102](https://github.com/jpdeleon/quicklook/issues/102)
+* refine the TLS ephemeris from TDV sector mid-times ([#109](https://github.com/jpdeleon/quicklook/pull/109)) ([7916170](https://github.com/jpdeleon/quicklook/commit/7916170e0e3d18e15102e15cecda6c51d4a99126))
+
+
+### Bug Fixes
+
+* normalize transit depth across TLS backends and result readers, including GPU results saved before `depth_fraction` existed; injection-recovery depth ratios are now computed correctly, so automatically chosen detrending windows can change ([#114](https://github.com/jpdeleon/quicklook/pull/114)) ([dd9ccf7](https://github.com/jpdeleon/quicklook/commit/dd9ccf7a920a10211eba121222aae9d3ad7e94ea))
+* make automatic detrending trials reproducible, and fall back to the widest window (flagged as `window_search_failed`) when none passes injection recovery ([#116](https://github.com/jpdeleon/quicklook/pull/116)) ([93fedae](https://github.com/jpdeleon/quicklook/commit/93fedae32aae2941c7e66f0d017178c9b7412738))
+* protect result files and preserve dotted run names: outputs are published atomically, and a run without `--overwrite` stops before analysis if any of its figures, companion figures or candidate files already exist ([#115](https://github.com/jpdeleon/quicklook/pull/115)) ([ee870de](https://github.com/jpdeleon/quicklook/commit/ee870de21e434fa7f15ac630b7db562c95f6dc42))
+* move GUI state outside the installed package, and warn at startup about results left in the old directory ([#117](https://github.com/jpdeleon/quicklook/pull/117)) ([1d4a9e1](https://github.com/jpdeleon/quicklook/commit/1d4a9e1539c7c21e085d36924ed1ac006fea21a5))
+* report empirical TTV null coverage and withhold vetted detections when the null is untested. GP timing adds off-phase timing scores, upper flare clipping, fixed-shape timing and per-epoch nuisance diagnostics ([#112](https://github.com/jpdeleon/quicklook/pull/112)) ([c1d0b5b](https://github.com/jpdeleon/quicklook/commit/c1d0b5ba7751f7ff0804f00a24613e51a07837c8)), closes [#105](https://github.com/jpdeleon/quicklook/issues/105)
+* **gui:** confirm cancellations and make saved results keyboard accessible ([#108](https://github.com/jpdeleon/quicklook/pull/108)) ([1a2ade4](https://github.com/jpdeleon/quicklook/commit/1a2ade47de20f9a053b40d5a37bb9ce5d76cf0c5))
+* **gui:** keep focus and status state correct after cancel and delete ([fe5dcfa](https://github.com/jpdeleon/quicklook/commit/fe5dcfa8916cde857588a71d8f2e759417138dbf))
+* **gui:** restore the spelled-out orbital-period filter label ([e0f7046](https://github.com/jpdeleon/quicklook/commit/e0f7046ad7042c6725334c6a585b359e111ddd01))
+* honor legacy GUI submissions and clean up renamed plots on overwrite ([bb2d72e](https://github.com/jpdeleon/quicklook/commit/bb2d72e554db004443915dda3e559ae15a9e7bc0))
+* preserve precession instance API and reject explicit mode conflicts ([73f304c](https://github.com/jpdeleon/quicklook/commit/73f304c21713d51e6f7376d5592dcd7070721f58))
+* **tdv:** keep sector labels and the flags note readable in the TDV figure ([d6c1f27](https://github.com/jpdeleon/quicklook/commit/d6c1f271d7a2c4db3310d36269c71137f360f27c))
+
+
+### Code Refactoring
+
+* rename the precession search to TDV search ([#103](https://github.com/jpdeleon/quicklook/pull/103)) ([c4c4967](https://github.com/jpdeleon/quicklook/commit/c4c4967226687140c9197a26bc2d0805bcd9a0c9)), closes [#102](https://github.com/jpdeleon/quicklook/issues/102)
 
 ## [1.16.0](https://github.com/jpdeleon/quicklook/compare/v1.15.0...v1.16.0) (2026-12-06)
 
