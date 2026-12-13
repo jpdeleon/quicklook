@@ -17,6 +17,7 @@ Aharonson 2023), so the raw p-value over-flags; the S/N gate is what keeps
 ``ttv_detected`` calibrated there.
 
 Usage: uv run scripts/calibrate_ttv_pvalue.py [--n-null 200] [--n-ttv 60]
+       uv run scripts/calibrate_ttv_pvalue.py --bootstrap-midtimes 256
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ import numpy as np
 from quicklook.ttv_pipeline import TTV_DETECTION_SNR_MIN
 from quicklook.ttv import (
     default_delta,
+    fit_transit_time,
     fit_transit_times,
     inflate_errors,
     red_noise_beta,
@@ -81,11 +83,53 @@ def run(seed: int, depth: float, ttv: bool):
     return raw_chi2, inflated_chi2, snr, after.detected, vetted
 
 
+def bootstrap_midtimes(draws):
+    """Refit each accepted epoch of two flagged injections with fresh correlated noise."""
+    delta = default_delta(PERIOD, DURATION)
+    print("seed epoch S/N accepted/draws   offset minutes (p2.5 p16 p50 p84 p97.5)   beta_err_min")
+    for seed, depth, has_ttv in [(9, DEPTHS[0], False), (10_000, DEPTHS[-1], True)]:
+        time, flux = light_curve(seed, depth, has_ttv)
+        fits = fit_transit_times(time, flux, PERIOD, T0, DURATION, delta)
+        beta = red_noise_beta(time, flux, PERIOD, T0, DURATION)
+        if not ttv_statistics(inflate_errors(fits, beta)).detected:
+            raise RuntimeError(f"Calibration fixture {seed} no longer flags a TTV")
+        for fit in fits:
+            prediction = T0 + fit.epoch * PERIOD
+            # Half an orbit includes the entire fitting window and no adjacent transit.
+            window = time[np.abs(time - prediction) < PERIOD / 2]
+            model = 1 - fit.depth * trapezoid(window, fit.tc, fit.duration)
+            rng = np.random.default_rng([seed, fit.epoch, 42])
+            offsets = []
+            for _ in range(draws):
+                flux_draw = model + rng.normal(0, WHITE, window.size)
+                flux_draw += ar1(window.size, PHI, RED, rng)
+                refit = fit_transit_time(window, flux_draw, prediction, DURATION, delta)
+                if refit is not None:
+                    offsets.append((refit.tc - fit.tc) * 1440)
+            quantiles = np.percentile(offsets, [2.5, 16, 50, 84, 97.5]) if offsets else [np.nan] * 5
+            print(
+                f"{seed} {fit.epoch:2d} {fit.snr:5.1f} {len(offsets):4d}/{draws}"
+                + "".join(f" {q:7.2f}" for q in quantiles)
+                + f"   {fit.tc_err * beta * 1440:6.2f}"
+            )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--n-null", type=int, default=200)
     parser.add_argument("--n-ttv", type=int, default=60)
+    parser.add_argument(
+        "--bootstrap-midtimes",
+        type=int,
+        metavar="DRAWS",
+        help="run only the per-epoch parametric bootstrap on two flagged injections",
+    )
     args = parser.parse_args()
+    if args.bootstrap_midtimes is not None:
+        if args.bootstrap_midtimes < 1:
+            parser.error("--bootstrap-midtimes requires a positive number of draws")
+        bootstrap_midtimes(args.bootstrap_midtimes)
+        return
     print("depth  S/N  chi2/dof raw->beta  false alarm raw->gated  TTV recovered raw->gated")
     for depth in DEPTHS:
         null = np.array([r for s in range(args.n_null) if (r := run(s, depth, False))])
