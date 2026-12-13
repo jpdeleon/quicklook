@@ -145,6 +145,25 @@ connects it to the pipeline:
    from Gaussian ([Judkovsky, Ofir & Aharonson 2023](https://doi.org/10.3847/1538-3881/ad07ce))
    and the raw test over-flags; the gate is what rejects those. Tested in
    `tests/test_ttv_calibration.py`.
+
+   To inspect individual mid-time uncertainties, run
+   `uv run scripts/calibrate_ttv_pvalue.py --bootstrap-midtimes 256`.
+   This parametric bootstrap uses two synthetic sectors that flag a TTV before
+   the S/N gate. For each fitted epoch it holds the fitted transit shape and
+   center fixed, generates fresh white and AR(1) noise with the injection
+   parameters, and refits from the original ephemeris prediction. The reported
+   percentiles describe offsets from the generating center among accepted
+   refits. The acceptance count shows how often an epoch could still be timed.
+
+   | Injection and epoch | Accepted refits | Central 68% offset (min) | Central 95% offset (min) | β-inflated fit error (min) |
+   |---|---:|---:|---:|---:|
+   | Linear ephemeris, 1 ppt, epoch 1 | 232/256 | −16.4 to +25.0 | −40.2 to +169.9 | 9.5 |
+   | Sinusoidal TTV, 3 ppt, epoch 0 | 256/256 | −2.7 to +2.5 | −6.0 to +5.3 | 3.0 |
+
+   The shallow epoch has a long positive tail and 24 failed refits. The deeper
+   epoch has a nearly symmetric distribution on the scale of its fitted error.
+   These are examples from two selected injections. The false-alarm and
+   recovery estimates above use the full injection ensemble.
 4. **Vetting.** Once the rotation period is known (in
    `append_tls_results`), `vet_ttv_detection` turns the statistical verdict
    (`ttv_detected_raw`) into `ttv_detected`. It requires that the timed period
