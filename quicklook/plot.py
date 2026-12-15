@@ -14,7 +14,7 @@ from astropy.utils.data import download_file
 import astropy.units as u
 
 # from astroplan.plots import plot_finder_image
-from astroquery.mast import Catalogs
+from quicklook.gaia_field import query_field
 from scipy.ndimage import zoom
 import pandas as pd
 from quicklook.utils import (
@@ -650,7 +650,7 @@ def plot_gaia_sources_on_tpf(
         maximum delta mag to consider; computed based on depth if None
 
     TODO: correct for proper motion difference between
-    survey image and Gaia DR2 positions
+    survey image and Gaia catalog positions
     """
     if verbose:
         logger.info("Plotting nearby Gaia sources on tpf.")
@@ -659,10 +659,10 @@ def plot_gaia_sources_on_tpf(
     mask = parse_aperture_mask(tpf, sap_mask=sap_mask, **mask_kwargs)
 
     ax = plot_aperture_outline(img, mask=mask, imgwcs=tpf.wcs, figsize=figsize, cmap=cmap, ax=ax)
+    ny, nx = tpf.shape[1:]
     if fov_rad is None:
-        nx, ny = tpf.shape[1:]
         diag = np.sqrt(nx**2 + ny**2)
-        fov_rad = (0.4 * diag * pix_scale).to(u.arcmin).round(0).value
+        fov_rad = (0.4 * diag * pix_scale).to(u.arcmin).round(0)
 
     if gaia_sources is None:
         if verbose:
@@ -672,12 +672,7 @@ def plot_gaia_sources_on_tpf(
             dec=tpf.get_header()["DEC_OBJ"],
             unit="deg",
         )
-        gaia_sources = Catalogs.query_region(
-            target_coord,
-            radius=fov_rad,
-            catalog="gaiadr3",  # version=3
-        ).to_pandas()
-    assert len(gaia_sources) > 1, "gaia_sources contains single entry"
+        gaia_sources = query_field(target_coord, fov_rad)
     # find sources within mask
     # target is assumed to be the first row
     idx = gaia_sources["source_id"].astype(int).isin([target_gaiaid])
@@ -711,9 +706,9 @@ def plot_gaia_sources_on_tpf(
     gmags = gaia_sources.phot_g_mean_mag
     dmags = gmags - target_gmag
     rank = np.argsort(dmags.values)
-    for _, row in gaia_sources.iterrows():
+    for row in gaia_sources.itertuples(index=False):
         # FIXME: why some indexes are missing?
-        ra, dec, gmag, id = row[["ra", "dec", "phot_g_mean_mag", "source_id"]]
+        ra, dec, gmag, id = (row.ra, row.dec, row.phot_g_mean_mag, row.source_id)
         dmag = gmag - target_gmag
         pix = tpf.wcs.all_world2pix(np.c_[ra, dec], 0)[0]
         contour_points = find_contours(mask, level=0.1)[0]
@@ -768,7 +763,7 @@ def plot_gaia_sources_on_tpf(
         starid += 1
     # Make legend with 4 sizes representative of delta mags
     dmags = dmags[dmags < dmag_limit]
-    _, dmags = pd.cut(dmags, 3, retbins=True)
+    dmags = pd.cut(dmags, 3, retbins=True)[1] if len(dmags) else []
     for dmag in dmags:
         size = base_ms / 2**dmag
         # -1, -1 is outside the fov
@@ -968,7 +963,7 @@ def plot_gaia_sources_on_survey(
         subplot axis
 
     TODO: correct for proper motion difference between
-    survey image and Gaia DR2 positions
+    survey image and Gaia catalog positions
     """
     errmsg = f"{survey} not in {list(dss_description.keys())}"
     assert survey in list(dss_description.keys()), errmsg
@@ -982,12 +977,7 @@ def plot_gaia_sources_on_survey(
     if gaia_sources is None:
         if verbose:
             logger.info("Querying Gaia sources around the target.")
-        gaia_sources = Catalogs.query_region(
-            target_coord,
-            radius=fov_rad,
-            catalog="gaiadr3",  # version=3
-        ).to_pandas()
-    assert len(gaia_sources) > 1, "gaia_sources contains single entry"
+        gaia_sources = query_field(target_coord, fov_rad)
     # make aperture mask
     mask = parse_aperture_mask(tpf, sap_mask=sap_mask, **mask_kwargs)
     maskhdr = tpf.hdu[2].header
@@ -1037,10 +1027,10 @@ def plot_gaia_sources_on_survey(
     else:
         target_gmag = gaia_sources.loc[idx, "phot_g_mean_mag"].values[0]
 
-    for _, row in gaia_sources.iterrows():
+    for row in gaia_sources.itertuples(index=False):
         marker, s = "o", 100
-        r, d, mag, id = row[["ra", "dec", "phot_g_mean_mag", "source_id"]]
-        pix = imgwcs.all_world2pix(np.c_[r, d], 1)[0]
+        r, d, mag, id = (row.ra, row.dec, row.phot_g_mean_mag, row.source_id)
+        pix = imgwcs.all_world2pix(np.c_[r, d], 0)[0]
         if target_gaiaid is None or int(id) != int(target_gaiaid):
             gamma = 1 + 10 ** (0.4 * (mag - target_gmag))
             if depth > kmax / gamma:
@@ -1072,7 +1062,7 @@ def plot_gaia_sources_on_survey(
         if simbad_objs is not None:
             ny_img, nx_img = hdu.data.shape
             for _, row in simbad_objs.iterrows():
-                pix = imgwcs.all_world2pix(np.c_[row["ra"], row["dec"]], 1)[0]
+                pix = imgwcs.all_world2pix(np.c_[row["ra"], row["dec"]], 0)[0]
                 x, y = pix[0], pix[1]
                 # skip objects that fall outside the archival image FOV
                 if not (0 <= x < nx_img and 0 <= y < ny_img):
@@ -1161,7 +1151,7 @@ def get_dss_data(
     survey_list = list(dss_description.keys())
     if survey not in survey_list:
         raise ValueError(f"{survey} not in:\n{survey_list}")
-    base_url = "http://archive.stsci.edu/cgi-bin/dss_search?v="
+    base_url = "https://archive.stsci.edu/cgi-bin/dss_search?v="
     url = f"{base_url}{survey}&r={ra}&d={dec}&e={epoch}&h={height}&w={width}"
     url += "&f=fits&c=none&s=on&fov=NONE&v3"
     try:

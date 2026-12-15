@@ -141,45 +141,34 @@ def test_get_lc_reports_requested_sectors_missing_at_that_cadence():
 
 def test_get_lc_only_downloads_requested_sectors():
     rows = [("QLP", s, 200) for s in (66, 67, 68, 93)] + [("QLP", 1, 1800)]
-    captured = {}
+    downloaded = []
     ql = _get_lc_instance()
-
-    def fake_download(callable_):
-        return callable_()
-
-    class _LC:
-        meta = {"AUTHOR": "QLP"}
-        _t = np.arange(0, 1, 200 / 86400)
-        time = type("T", (), {"jd": _t, "value": _t})()  # sorted, like a real stitch
-
-        def select_flux(self, *_):
-            return self
-
-    class _Stitchable:
-        def stitch(self):
-            return _LC()
 
     class _Result(_FakeSearch):
         def __getitem__(self, mask):
-            res = _Result(self.table[mask])
-            captured["sectors"] = sorted(int(m.split()[-1]) for m in res.table["mission"])
-            return res
+            return _Result(self.table[mask])
 
         def download_all(self, **_):
-            return _Stitchable()
+            sectors = [int(m.split()[-1]) for m in self.table["mission"]]
+            downloaded.extend(sectors)
+            return lk.LightCurveCollection(
+                [
+                    lk.LightCurve(
+                        time=sector + np.arange(10) * 200 / 86400,
+                        flux=np.ones(10),
+                        meta={"AUTHOR": "QLP", "SECTOR": sector},
+                    )
+                    for sector in sectors
+                ]
+            )
 
-    fake = _Result(_search(rows).table)
     ql.flux_type, ql.exptime, ql.flatten_method = "pdcsap", None, "biweight"
-    with (
-        patch("quicklook.tql.lk.search_lightcurve", return_value=fake),
-        patch.object(TessQuickLook, "_download_with_retry", side_effect=fake_download),
-    ):
-        try:
-            ql.get_lc(author="QLP", sector=[66, 67, 68], exptime=200)
-        except Exception:
-            pass  # only the sector selection is under test
-    assert captured["sectors"] == [66, 67, 68]
-    assert ql.sector == [66, 67, 68]
+    ql.sigma_clip_raw = None
+    with patch("quicklook.tql.lk.search_lightcurve", return_value=_Result(_search(rows).table)):
+        curve = ql.get_lc(author="QLP", sector=[66, 67, 68], exptime=200)
+    assert downloaded == [66, 67, 68]
+    assert ql.sector == downloaded
+    assert len(curve) == 30
 
 
 def _raw_sector_lc(t0, sector, level, seed):
