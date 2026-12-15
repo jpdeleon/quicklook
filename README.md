@@ -394,3 +394,19 @@ Full documentation is available at [quicklook.readthedocs.io](https://quicklook.
 ## License
 
 See [LICENSE](LICENSE) for details.
+
+### Apertures in stitched Quicklook reports
+
+The neighbor panel for a stitched light curve overlays each available extraction
+aperture on one archival image. Colors identify the sector, K2 campaign, Kepler
+quarter, or field recorded in the fitted products. Each outline uses the
+optimal-pixel mask and celestial WCS from that product's FITS `APERTURE`
+extension. The panel reports missing masks and can draw on sky coordinates
+when an archival image is unavailable. A target cross and Gaia DR4
+eclipsing-binary markers help identify possible blends. A binary outside a
+mask may still contribute flux.
+
+Quicklook uses the ESA Gaia DR4 source and eclipsing-binary tables. The
+stellar summary and TLS output retain the release of an identified source.
+A unique DR4 source within one arcsecond can supply a missing identifier.
+Ambiguous fields retain a known catalog alias when available.

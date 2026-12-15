@@ -26,7 +26,8 @@ from astropy.stats import sigma_clip
 from astropy.wcs import WCS
 import astropy.units as u
 from astroquery.simbad import Simbad
-from astroquery.mast import Catalogs
+from quicklook.apertures import footprint, field_width, plot_footprints
+from quicklook.gaia_field import gaia_alias, query_field, target_dr4
 import lightkurve as lk
 from quicklook import h5io
 from quicklook.notch_locor import notch_flatten, locor_flatten
@@ -54,6 +55,7 @@ from quicklook.plot import (
     use_style,
     get_dss_data,
     plot_gaia_sources_on_survey,
+    query_simbad_region,
     plot_gaia_sources_on_tpf,
     plot_odd_even_transit,
     plot_secondary_eclipse,
@@ -414,6 +416,12 @@ def _resolve_tdv_kwargs(tdv_search, tdv_mode, precession_search, precession_mode
     return tdv_search, tdv_mode
 
 
+def _observation_number(mission):
+    """Observation number from a MAST mission label, including K2 and Kepler."""
+    match = re.search(r"\b(?:sector|campaign|quarter|field)\s+(\d+)\s*$", str(mission), re.I)
+    return int(match[1]) if match else None
+
+
 class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, FoldFitMixin):
     def __init__(
         self,
@@ -722,15 +730,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         if self.verbose:
             names_block = "\n".join(f"\t{n}" for n in self.star_names)
             logger.info(f"Catalog names:\n{names_block}")
-        gaia_names = [n for n in self.star_names if n[:4].lower() == "gaia"]
-        if gaia_names:
-            self.gaia_name = gaia_names[0]
-            self.gaiaid = int(self.gaia_name.split()[-1])
-        else:
-            # e.g. TOI-7858 (KOI-959): ExoFOP lists no Gaia cross-match. The Gaia
-            # overlays then fall back to the brightest source as the target.
-            logger.warning("ExoFOP lists no Gaia name for this target; Gaia ID unset.")
-            self.gaia_name = self.gaiaid = None
+        self.gaia_name, self.gaiaid = gaia_alias(self.star_names)
         ra, dec = (
             self.exofop_data.get("coordinates")["ra"],
             self.exofop_data.get("coordinates")["dec"],
@@ -1022,12 +1022,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                 [a.upper() == kwargs["author"].upper() for a in tbl["provenance_name"]]
             )
         if kwargs.get("sector") is not None:
-            mask &= np.array(
-                [
-                    len(m.split()) == 3 and int(m.split()[-1]) == kwargs["sector"]
-                    for m in tbl["mission"]
-                ]
-            )
+            mask &= np.array([_observation_number(m) == kwargs["sector"] for m in tbl["mission"]])
         # Falsy exptime (None, "", 0) means "no filter" — otherwise the
         # comparison `tbl["t_exptime"] == ""` evaluates to False on every
         # row and zeros out the search, which then falsely triggered the
@@ -1043,12 +1038,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                     f"author={kwargs.get('author')} exptime={kwargs.get('exptime')}; "
                     f"available at this cadence: {available}."
                 )
-            mask &= np.array(
-                [
-                    len(m.split()) == 3 and int(m.split()[-1]) in requested_sectors
-                    for m in tbl["mission"]
-                ]
-            )
+            mask &= np.array([_observation_number(m) in requested_sectors for m in tbl["mission"]])
             self._sectors_requested = requested_sectors
         search_result = search_result_all_lcs[mask]
         if len(search_result) == 0:
@@ -1156,8 +1146,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
 
     def get_unique_sectors(self, search_result):
         missions = search_result.table["mission"].tolist()
-        all_sectors = [int(x.split()[-1]) for x in missions if len(x.split()) == 3]
-        return sorted(set(all_sectors))
+        return sorted(
+            {n for mission in missions if (n := _observation_number(mission)) is not None}
+        )
 
     def _download_masked(self, search_row, author):
         """Download one light curve, applying the quality bitmask safely for TGLC."""
@@ -1203,6 +1194,8 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             lcs = lk.LightCurveCollection(
                 [lc.select_flux(flux_col) if flux_col in lc.colnames else lc for lc in lcs]
             )
+        if getattr(self, "neighbor_check", True):
+            self._aperture_footprints = [footprint(lc) for lc in lcs]
         self._record_sector_spans(lcs)
         return _sort_by_time(lcs.stitch())
 
@@ -1449,6 +1442,25 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         if self.verbose:
             logger.info(msg)
         return tpf
+
+    def _gaia_neighbors(self, radius):
+        try:
+            sources = query_field(self.target_coord, radius)
+        except (OSError, ValueError, KeyError) as exc:
+            logger.warning(f"Gaia DR4 field unavailable: {exc}")
+            return None
+        identifier = target_dr4(sources, self.gaia_name, self.gaiaid)
+        if identifier is not None:
+            self.gaiaid = identifier
+            self.gaia_name = f"Gaia DR4 {identifier}"
+            self.tls_results.update(gaiaid=identifier, gaia_name=self.gaia_name)
+        self.gaia_sources = sources
+        self.gaia_ruwe = self._extract_ruwe(sources, identifier)
+        self.tls_results["gaia_ruwe"] = self.gaia_ruwe
+        others = sources.loc[sources.source_id != identifier]
+        if identifier is not None and len(others):
+            self.nearby_star_sep = others.distance.min() * u.arcmin
+        return sources
 
     def _load_tpf(self) -> bool:
         """Set ``self.tpf`` / ``self.sap_mask`` for the neighbor-check panels.
@@ -2467,9 +2479,12 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             ("Vsini", f"{per / t:.2f} km/s"),
             ("RA, Dec", f"{float(coords[0])}, {float(coords[1])}"),
             (f"{mags['band']}mag", f"{float(mags['value']):.1f}"),
-            ("Gaia DR2 ID", f"{self.gaiaid}"),
         ]
-        # RUWE (Gaia DR3 astrometric fit quality; >~1.4 hints at an unresolved
+        gaia_name = getattr(self, "gaia_name", None)
+        if gaia_name:
+            release, identifier = gaia_name.rsplit(" ", 1)
+            stellar.append((f"{release} ID", identifier))
+        # RUWE (Gaia astrometric fit quality; >~1.4 hints at an unresolved
         # companion/blend). Shown when the Gaia catalog query returned a value.
         ruwe = getattr(self, "gaia_ruwe", np.nan)
         if np.isfinite(ruwe):
@@ -2719,6 +2734,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         # Append the Gaia ID, TIC ID, and TOI ID
         self.tls_results["gaiaid"] = None if self.gaiaid is None else int(self.gaiaid)
         self.tls_results["ticid"] = int(self.ticid)
+        self.tls_results["gaia_name"] = getattr(self, "gaia_name", None)
         self.tls_results["toiid"] = self.toiid
         self.tls_results["sector"] = self.sector
 
@@ -3104,7 +3120,37 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         if self.verbose:
             logger.info("Plotting TPF...")
         ax = axes.flatten()[5]
-        if not self.neighbor_check or not self._load_tpf():
+        footprints = getattr(self, "_aperture_footprints", ())
+        if self.neighbor_check and len(footprints) > 1:
+            width = field_width(self.target_coord, footprints)
+            sources = self._gaia_neighbors(width / np.sqrt(2))
+            hdu = get_dss_data(
+                ra=self.target_coord.ra.deg,
+                dec=self.target_coord.dec.deg,
+                survey=self.archival_survey,
+                width=width.value,
+                height=width.value,
+            )
+            simbad = (
+                query_simbad_region(
+                    self.target_coord, radius=width / np.sqrt(2), verbose=self.verbose
+                )
+                if self.show_simbad
+                else None
+            )
+            plot_footprints(
+                ax,
+                self.target_coord,
+                footprints,
+                width,
+                hdu,
+                sources,
+                self.archival_survey,
+                simbad=simbad,
+            )
+        elif not self.neighbor_check or not self._load_tpf():
+            if self.neighbor_check:
+                self._gaia_neighbors(2 * u.arcsec)
             ax.text(
                 0.5,
                 0.5,
@@ -3120,18 +3166,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
             ny, nx = self.tpf.flux.shape[1:]
             diag = np.sqrt(nx**2 + ny**2)
             fov_rad = (0.4 * diag * TESS_pix_scale).to(u.arcmin).round(2)
-            tab = Catalogs.query_region(self.target_coord, radius=fov_rad, catalog="gaiadr3")
-            self.gaia_sources = tab.to_pandas()
-            # RUWE (renormalised unit weight error) of the target from Gaia DR3.
-            # Values >~1.4 flag a poor single-star astrometric fit — often an
-            # unresolved companion or blend. Matched to the target by source_id.
-            self.gaia_ruwe = self._extract_ruwe(self.gaia_sources, self.gaiaid)
-            self.tls_results["gaia_ruwe"] = float(self.gaia_ruwe)
-            if len(self.gaia_sources) > 1:
-                sep = self.gaia_sources.sort_values(by="distance", ascending=True)["distance"]
-                self.nearby_star_sep = sep.iloc[1] * u.arcmin
-            else:
-                self.nearby_star_sep = None
+            sources = self._gaia_neighbors(fov_rad)
+            if sources is None:
+                sources = pd.DataFrame(columns=["ra", "dec", "phot_g_mean_mag", "source_id"])
+            dr4_id = self.gaiaid if (self.gaia_name or "").startswith("Gaia DR4 ") else None
 
             try:
                 if self.verbose:
@@ -3149,10 +3187,10 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                 ax = fig.add_subplot(3, 3, 6, projection=WCS(hdu.header))
                 _ = plot_gaia_sources_on_survey(
                     tpf=self.tpf,
-                    target_gaiaid=self.gaiaid,
+                    target_gaiaid=dr4_id,
                     hdu=hdu,
                     fov_rad=fov_rad,
-                    gaia_sources=self.gaia_sources,
+                    gaia_sources=sources,
                     kmax=1,
                     depth=_get_frac_depth(self.tls_results),
                     sap_mask=self.sap_mask,
@@ -3166,9 +3204,9 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
                 logger.warning(f"Archival image failed ({e}); plotting TPF instead.")
                 _ = plot_gaia_sources_on_tpf(
                     tpf=self.tpf,
-                    target_gaiaid=self.gaiaid,
+                    target_gaiaid=dr4_id,
                     fov_rad=fov_rad,
-                    gaia_sources=self.gaia_sources,
+                    gaia_sources=sources,
                     kmax=1,
                     depth=_get_frac_depth(self.tls_results),
                     sap_mask=self.sap_mask,
