@@ -133,7 +133,14 @@ def plot_footprints(ax, target, footprints, width, hdu, sources, survey, simbad=
                     fontsize=7,
                 )
     handles.extend(ax.get_legend_handles_labels()[0])
-    ax.legend(handles=handles, fontsize=6, ncol=max(1, int(np.ceil(len(handles) / 6))))
+    ax.legend(
+        handles=handles,
+        loc="lower left",
+        numpoints=1,
+        scatterpoints=1,
+        fontsize=6,
+        ncol=max(1, int(np.ceil(len(handles) / 6))),
+    )
     ax.set(
         xlim=(-0.5, shape[1] - 0.5),
         ylim=(-0.5, shape[0] - 0.5),

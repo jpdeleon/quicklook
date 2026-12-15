@@ -38,7 +38,12 @@ def test_edges_follow_selected_product_wcs(tmp_path, key):
     try:
         plot_footprints(ax, target, footprints, field_width(target, footprints), None, None, "DSS")
         assert "1/2 masks unavailable" in ax.get_title()
-        assert ax.get_legend().texts[0].get_text() == label
+        legend = ax.get_legend()
+        assert legend.texts[0].get_text() == label
+        assert legend.numpoints == legend.scatterpoints == 1
+        fig.canvas.draw()
+        box = legend.get_window_extent().transformed(ax.transAxes.inverted())
+        assert 0 <= box.x0 < 0.1 and 0 <= box.y0 < 0.1
     finally:
         plt.close(fig)
 
