@@ -2,11 +2,15 @@ import os
 import numpy as np
 import pytest
 import requests
+from types import SimpleNamespace
 import lightkurve as lk
 from astroquery.exceptions import RemoteServiceError
 
+from astropy.io import fits
 from astropy.table import Table
+from astropy.wcs import WCS
 
+from quicklook import tglc
 from quicklook.tglc import find_target_index, fit_lc, get_tglc_lc
 
 _NETWORK_ERRORS = (
@@ -90,46 +94,19 @@ def test_fit_lc_prior_requires_coordinate_arrays():
         )
 
 
-def test_get_tglc_lc_strips_hdulist_from_legacy_cache(tglc_inputs, tmp_path, monkeypatch):
-    """A cache pickle written before the hdulist guard existed must still be
-    memory-safe once loaded: get_tglc_lc must strip hdulist after pickle.load,
-    not just on the fresh-Source_cut-construction path."""
-    import pickle
-    from types import SimpleNamespace
-
-    cache_dir = str(tmp_path)
-    slug = tglc_inputs["target_name"].replace(" ", "")
-    sector_tag = f"s{tglc_inputs['sector']}"
-    source_dir = os.path.join(cache_dir, "source")
-    os.makedirs(source_dir, exist_ok=True)
-    source_pkl = os.path.join(
-        source_dir, f"source_{slug}_{sector_tag}_size{tglc_inputs['size']}.pkl"
-    )
-
-    # Simulate a legacy cache: a Source_cut-like object that still carries a
-    # raw hdulist attribute (a real one would be multi-GB for a 200s cadence
-    # sector; a sentinel is enough to prove it gets dropped).
-    # (Target coordinates present so this exercises the hdulist path, not the
-    # stale-cache rebuild covered by the tests below.)
-    legacy_source = SimpleNamespace(
-        hdulist=["stand-in-for-a-huge-raw-hdulist"], target_ra=1.0, target_dec=2.0
-    )
-    with open(source_pkl, "wb") as fh:
-        pickle.dump(legacy_source, fh)
-
+def test_get_tglc_lc_strips_hdulist_from_cached_source(tglc_inputs, tmp_path, monkeypatch):
+    source = _cached_source(tglc_inputs)
+    source.hdulist = ["stand-in-for-a-huge-raw-hdulist"]
+    _write_cache(tmp_path, tglc_inputs, source)
     captured = {}
 
-    def _capture_and_boom(source, *args, **kwargs):
+    def capture_and_stop(source):
         captured["source"] = source
         raise RuntimeError("stub-pipeline-reached")
 
-    # get_psf(source) is the first thing get_tglc_lc does after resolving
-    # source (from cache or fresh build); stubbing it lets us inspect the
-    # loaded source without running the rest of the pipeline.
-    monkeypatch.setattr("quicklook.tglc.get_psf", _capture_and_boom)
-
+    monkeypatch.setattr(tglc, "get_psf", capture_and_stop)
     with pytest.raises(RuntimeError, match="stub-pipeline-reached"):
-        get_tglc_lc(**tglc_inputs, cache_dir=cache_dir)
+        get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
 
     assert captured["source"].hdulist is None
 
@@ -246,73 +223,213 @@ def test_tglc_quality_mask_without_flag_columns_keeps_everything():
     assert tglc_quality_mask(lc, "hard").tolist() == [True, True, True]
 
 
-# --- stale cache without target coordinates (TIC 89071445 regression) --------
-
-
-def _write_cache(cache_dir, inputs, source, epsf_shape=None):
+def _write_cache(cache_dir, inputs, source):
     import pickle
 
     slug = inputs["target_name"].replace(" ", "")
     tag = f"s{inputs['sector']}_size{inputs['size']}"
-    os.makedirs(os.path.join(cache_dir, "source"), exist_ok=True)
-    os.makedirs(os.path.join(cache_dir, "epsf"), exist_ok=True)
-    with open(os.path.join(cache_dir, "source", f"source_{slug}_{tag}.pkl"), "wb") as fh:
-        pickle.dump(source, fh)
-    if epsf_shape is not None:
-        np.save(os.path.join(cache_dir, "epsf", f"epsf_{slug}_{tag}.npy"), np.zeros(epsf_shape))
+    os.makedirs(cache_dir / "source", exist_ok=True)
+    with (cache_dir / "source" / f"source_{slug}_{tag}.pkl").open("wb") as fh:
+        pickle.dump(source, fh, pickle.HIGHEST_PROTOCOL)
 
 
-def _cached_source(with_coords, sector):
-    from types import SimpleNamespace
-
-    src = SimpleNamespace(
-        hdulist=None, sector=sector, time=np.arange(4.0), quality=np.zeros(4, dtype=int)
+def _cached_source(inputs):
+    size = inputs["size"]
+    return SimpleNamespace(
+        hdulist=None,
+        sector=inputs["sector"],
+        camera=1,
+        ccd=2,
+        source_schema_version=tglc.SOURCE_SCHEMA_VERSION,
+        requested_target=inputs["target_name"],
+        limit_mag=inputs["limit_mag"],
+        target_ra=1.0,
+        target_dec=2.0,
+        size=size,
+        time=np.arange(4.0),
+        quality=np.zeros(4, dtype=np.int32),
+        cadence=np.arange(4),
+        flux=np.ones((4, size, size)),
+        mask=np.ma.zeros((size, size)),
     )
-    if with_coords:
-        src.target_ra, src.target_dec = 1.0, 2.0
-    return src
 
 
 @pytest.fixture
-def stub_pipeline(monkeypatch):
-    """Stub the network/fit steps; record whether Source_cut and the ePSF fit ran."""
+def stub_pipeline(monkeypatch, tglc_inputs):
     calls = {"source_cut": 0, "epsf_fit": 0}
 
     def fake_source_cut(*args, **kwargs):
         calls["source_cut"] += 1
-        return _cached_source(with_coords=True, sector=kwargs.get("sector", 1))
+        return _cached_source(tglc_inputs)
 
     def fake_fit(*args, **kwargs):
         calls["epsf_fit"] += 1
-        raise RuntimeError("stub-epsf-fit")
+        return np.zeros((4, 7))
 
-    # over_size=2 -> expected ePSF shape (len(time)=4, 2**2 + 3 bg dof) = (4, 7)
-    monkeypatch.setattr("quicklook.tglc.Source_cut", fake_source_cut)
-    monkeypatch.setattr("quicklook.tglc.get_psf", lambda source: (None, None, 2, None, None))
-    monkeypatch.setattr("quicklook.tglc._fit_epsf_series", fake_fit)
+    def stop_after_epsf(source):
+        raise RuntimeError("stub-after-epsf")
+
+    # over_size=2 and three background columns.
+    monkeypatch.setattr(tglc, "Source_cut", fake_source_cut)
+    monkeypatch.setattr(tglc, "get_psf", lambda source: (np.zeros((4, 7)), None, 2, None, None))
+    monkeypatch.setattr(tglc, "_fit_epsf_series", fake_fit)
+    monkeypatch.setattr(tglc, "find_target_index", stop_after_epsf)
     return calls
 
 
-def test_get_tglc_lc_rebuilds_cache_without_target_coords(tglc_inputs, tmp_path, stub_pipeline):
-    """A pre-target_ra cache must be rebuilt, not resolved by the cutout-centre
-    guess, and its ePSF (fit on the stale cutout) must be refit."""
-    _write_cache(str(tmp_path), tglc_inputs, _cached_source(False, 1), epsf_shape=(4, 7))
-    with pytest.raises(RuntimeError, match="stub-epsf-fit"):
-        get_tglc_lc(**tglc_inputs, cache_dir=str(tmp_path))
+@pytest.mark.parametrize("missing_field", ["target_ra", "source_schema_version"])
+def test_get_tglc_lc_rebuilds_legacy_source(tglc_inputs, tmp_path, stub_pipeline, missing_field):
+    source = _cached_source(tglc_inputs)
+    delattr(source, missing_field)
+    _write_cache(tmp_path, tglc_inputs, source)
+    with pytest.raises(RuntimeError, match="stub-after-epsf"):
+        get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
     assert stub_pipeline == {"source_cut": 1, "epsf_fit": 1}
 
 
-def test_get_tglc_lc_reuses_cache_with_target_coords(tglc_inputs, tmp_path, stub_pipeline):
-    """A current cache is used as-is: no rebuild, and a matching ePSF is reused
-    (the run then proceeds past the ePSF step, so stop it at the next call)."""
-    _write_cache(str(tmp_path), tglc_inputs, _cached_source(True, 1), epsf_shape=(4, 7))
-    import quicklook.tglc as tglc_mod
+def test_get_tglc_lc_refits_legacy_epsf_and_reuses_fingerprinted_cache(
+    tglc_inputs,
+    tmp_path,
+    stub_pipeline,
+):
+    source = _cached_source(tglc_inputs)
+    _write_cache(tmp_path, tglc_inputs, source)
+    (tmp_path / "epsf").mkdir()
+    np.save(tmp_path / "epsf" / "epsf_TIC261136679_s1_size50.npy", np.zeros((4, 7)))
 
-    def stop(*args, **kwargs):
-        raise RuntimeError("stub-after-epsf")
-
-    with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(tglc_mod, "find_target_index", stop)
+    for _ in range(2):
         with pytest.raises(RuntimeError, match="stub-after-epsf"):
-            get_tglc_lc(**tglc_inputs, cache_dir=str(tmp_path))
-    assert stub_pipeline == {"source_cut": 0, "epsf_fit": 0}
+            get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
+    assert stub_pipeline == {"source_cut": 0, "epsf_fit": 1}
+
+    source.flux[0, 0, 0] += 1
+    _write_cache(tmp_path, tglc_inputs, source)
+    with pytest.raises(RuntimeError, match="stub-after-epsf"):
+        get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
+    assert stub_pipeline == {"source_cut": 0, "epsf_fit": 2}
+
+
+@pytest.mark.parametrize("x, prior", [(25.2, None), (25.2, 0.1), (0.2, 0.1)])
+def test_local_tglc_flags_and_keeps_usable_aperture(tglc_inputs, monkeypatch, tmp_path, x, prior):
+    source = _cached_source(tglc_inputs)
+    source.time = 1350 + np.arange(24) / 48
+    source.time[0] = np.nan
+    source.cadence = 1000 + np.arange(24)
+    source.quality = np.zeros(24, dtype=np.int32)
+    source.gaia = Table(
+        {
+            "designation": ["Gaia DR3 123"],
+            "tess_mag": [10.0],
+            "tess_flux_ratio": [1.0],
+            "phot_g_mean_mag": [10.0],
+            "phot_bp_mean_mag": [10.1],
+            "phot_rp_mean_mag": [9.9],
+            "ra": [1.0],
+            "dec": [2.0],
+            "sector_1_x": [x],
+            "sector_1_y": [25.3],
+        }
+    )
+    source.tic = Table({"TIC": [261136679], "dr3_source_id": [123]})
+    ypix, xpix = np.indices((source.size, source.size))
+    kernel = 1000 * np.exp(-((xpix - x) ** 2 + (ypix - 25.3) ** 2) / 2)
+    source.flux = np.broadcast_to(50 + kernel, (24, source.size, source.size)).copy()
+    source.flux[0] = np.nan
+    source.flux[4, 25, round(x)] = 90000
+    gy, gx = np.indices((23, 23)) - 11
+    psf = 1000 * np.exp(-(gx**2 + gy**2) / 8)
+    parameters = np.tile(np.r_[psf.ravel(), 0.0, 0.0, 50.0], (24, 1))
+    parameters[0] = np.nan
+    monkeypatch.setattr(tglc, "Source_cut", lambda *args, **kwargs: source)
+    monkeypatch.setattr(tglc, "_fit_epsf_series", lambda *args, **kwargs: parameters)
+
+    lc = get_tglc_lc(**tglc_inputs, prior=prior, photometry="aperture", use_cache=False)
+    np.testing.assert_array_equal(lc["cadence_num"], source.cadence)
+    assert lc.time.format == "btjd"
+    assert lc.meta["TGLCVER"] == "0.8.1"
+    assert lc["tglc_flags"][0] & tglc.EPSF_FAILED
+    assert lc["tglc_flags"][4] & tglc.SATURATED
+    assert not np.any(lc["tglc_flags"] & tglc.HIGH_BACKGROUND)
+    assert tglc.tglc_quality_mask(lc).sum() == 22
+    assert np.isfinite(lc["cal_aper_flux"][1])
+    assert np.isfinite(lc["cal_psf_flux"][1]) == (x > 2)
+
+    if prior is not None and x > 2:
+        tglc.epsf(
+            source, local_directory=tmp_path, no_progress_bar=True, save_aper=True, prior=prior
+        )
+        (product,) = (tmp_path / "lc").glob("*.fits")
+        with fits.open(product) as hdul:
+            assert hdul[0].header["TGLCVER"] == "0.8.1"
+            assert hdul[0].data.shape == (24, 5, 5)
+            assert hdul[1].data["TGLC_flags"].dtype.itemsize == 4
+            np.testing.assert_allclose(hdul[1].data["cal_aper_flux"], lc["cal_aper_flux"])
+            np.testing.assert_allclose(hdul[1].data["aperture_flux_raw"], lc["aperture_flux_raw"])
+
+
+def test_source_cut_uses_observation_epoch_and_real_cadences(monkeypatch):
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [26, 26]
+    wcs.wcs.cdelt = [-21 / 3600, 21 / 3600]
+    wcs.wcs.crval = [20, 60]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    flux = np.full((3, 50, 50), 50.0)
+    flux[1, 0, 1] = np.nan
+    flux[:, 0, 0] = np.nan
+    data = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="TIME", format="D", array=np.array([2200.0, 2200.1, 2200.2])),
+            fits.Column(name="FLUX", format="2500D", dim="(50,50)", array=flux),
+            fits.Column(name="FLUX_ERR", format="2500D", dim="(50,50)", array=np.ones_like(flux)),
+            fits.Column(name="QUALITY", format="J", array=np.zeros(3, dtype=int)),
+            fits.Column(name="CADENCENO", format="J", array=np.array([101, 0, 103])),
+        ]
+    )
+    primary = fits.PrimaryHDU()
+    primary.header.update({"SECTOR": 1, "CAMERA": 1, "CCD": 2})
+    cutout = fits.HDUList([primary, data, fits.ImageHDU(flux[0], header=wcs.to_header())])
+    gaia = Table(
+        {
+            "DESIGNATION": ["Gaia DR3 123", "Gaia DR3 456"],
+            "ra": [20.0, 19.99],
+            "dec": [60.0, 60.0],
+            "ref_epoch": [2010.0, 2016.0],
+            "pmra": [1000.0, 0.0],
+            "pmdec": [0.0, 0.0],
+            "phot_g_mean_mag": [11.0, 10.0],
+            "phot_bp_mean_mag": [11.0, 10.0],
+            "phot_rp_mean_mag": [11.0, 10.0],
+        }
+    )
+    monkeypatch.setattr(tglc.Catalogs, "query_object", lambda *a, **kw: gaia[:1])
+    monkeypatch.setattr(tglc.Catalogs, "query_region", lambda *a, **kw: gaia.copy())
+    monkeypatch.setattr(tglc, "tic_advanced_search_position_rows", lambda **kw: Table())
+    monkeypatch.setattr(
+        tglc, "convert_gaia_id", lambda data: Table({"TIC": [1], "dr3_source_id": [123]})
+    )
+    monkeypatch.setattr(
+        tglc.Tesscut, "get_sectors", lambda **kw: Table({"sector": [1], "camera": [1], "ccd": [2]})
+    )
+    monkeypatch.setattr(tglc.Tesscut, "get_cutouts", lambda **kw: [cutout])
+
+    source = tglc.Source_cut(1, sector="first")
+    ix = find_target_index(source)
+    assert source.gaia[ix]["designation"] == "Gaia DR3 123"
+    assert source.gaia[ix]["ra_epoch"] > source.gaia[ix]["ra"]
+    assert source.gaia[ix]["sector_1_x"] < 25
+    assert source.mask.mask[0, 0] and not source.mask.mask[0, 1]
+    np.testing.assert_array_equal(source.cadence, [101, 0, 103])
+
+
+def test_upstream_epsf_grid_center_matches_detector_center():
+    source = SimpleNamespace(
+        size=15,
+        sector=1,
+        gaia=Table({"sector_1_x": [7.0], "sector_1_y": [7.0], "tess_flux_ratio": [1.0]}),
+    )
+    matrix, _, over_size, _, _ = tglc.get_psf(source)
+    center = over_size**2 // 2
+    np.testing.assert_array_equal(
+        np.flatnonzero(matrix[7 * source.size + 7, : over_size**2]), [center]
+    )
+    assert matrix[source.size**2 + center, center] == 0
