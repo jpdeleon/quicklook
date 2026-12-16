@@ -21,8 +21,10 @@ from quicklook.tql import DEFAULT_PERIOD_MIN, TessQuickLook, _get_gpu_tls
 from quicklook.ttv_gp import integrated_trapezoid
 
 
+# No-injection control. Not "null", which pandas.read_csv reads as missing.
+CONTROL = "none"
 INJECTIONS = {
-    "null": (0, 90),
+    CONTROL: (0, 90),
     "shallow": (0.00045, 90),
     "short": (0.0012, 30),
     "strong": (0.0025, 120),
@@ -90,6 +92,9 @@ def run_search(raw, mode, args, iterative_control):
     start = perf_counter()
     if mode == "biweight":
         ql.flat_lc, _ = ql.flatten_raw_lc()
+        # As in production (TessQuickLook.__init__), only the flattened path
+        # refines the ceiling from its edge-trimmed baseline; gp-joint keeps
+        # the raw-baseline ceiling because it has no edge cutoff by default.
         if args.full_period_range:
             ql.Porb_max = default_period_ceiling(float(np.ptp(ql.flat_lc.time.value)))
     ql.run_tls()
@@ -155,6 +160,12 @@ def measure(raw, cadence, sectors, source, activity, seed, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
+    parser.add_argument(
+        "--dataset",
+        default="synthetic",
+        help="Label written to every row, e.g. synthetic, observed, iterative, "
+        "full-range or cold-pilot, so separate runs can be concatenated.",
+    )
     parser.add_argument("--replicates", type=int, default=3)
     parser.add_argument("--threads", type=int, default=1)
     parser.add_argument("--period-min", type=float, default=0.8)
@@ -174,6 +185,8 @@ def main():
     parser.add_argument("--fits", action="append", default=[])
     args = parser.parse_args()
     gpu = _get_gpu_tls() is not None
+    # On a CUDA host keep Quicklook's logs, so a GTLS -> CPU fallback is visible
+    # next to the timings it would distort; on CPU hosts they are just noise.
     if not gpu:
         logger.disable("quicklook")
     print(f"GTLS available: {gpu}", flush=True)
@@ -196,10 +209,11 @@ def main():
         writer = None
         for raw, cadence, sectors, source, activity, seed in chain(simulated, observed):
             for row in measure(raw, cadence, sectors, source, activity, seed, args):
+                labelled = {"dataset": args.dataset, "gtls_available": gpu, **row}
                 if writer is None:
-                    writer = csv.DictWriter(output, fieldnames=["gtls_available", *row])
+                    writer = csv.DictWriter(output, fieldnames=list(labelled))
                     writer.writeheader()
-                writer.writerow({"gtls_available": gpu, **row})
+                writer.writerow(labelled)
                 output.flush()
 
 

@@ -34,7 +34,7 @@ Recovery on active curves increased from 4/36 to 28/36. On quiet curves it was 2
 | 20 s | 1 | 27.67 s | 0.78 s | 35.0× |
 | 20 s | 2 | 42.08 s | 1.51 s | 27.8× |
 
-There are 16 warm pairs per row. For a two-sector 20 s curve, the periodic joint search kept roughly 6,900 binned points, compared with roughly 196,000 points for detrend-then-TLS. The table measures per-target search time. Batch queue throughput, worker startup, and multi-thread scaling were outside the benchmark.
+There are 16 warm pairs per row. The speedup compares the two production search paths, not the two noise models on equal data. The joint search bins the light curve to 10-minute bins before searching, while detrend-then-TLS searches every cadence. For a two-sector 20 s curve, that is roughly 6,900 points against roughly 196,000, so binning accounts for most of the larger 20 s speedups. The table measures per-target search time. Batch queue throughput, worker startup, and multi-thread scaling were outside the benchmark.
 
 ## SDE on no-injection controls
 
@@ -54,18 +54,42 @@ The first searches in the fresh-cache 120 s pilot took about 24 s for biweight a
 
 ## SPOC light-curve checks
 
-The observed comparison uses 120 s photometry for TIC 172370679, sector 15, and TIC 260128333, sectors 4–5. It also uses 20 s photometry for TIC 350618622, sectors 27–28, and TIC 464646604, sectors 103–104. Each was run without an injection and with the same three injections used in the simulations. The original SPOC light curves were quality-masked and normalized per sector. They can contain unrelated astrophysical or instrumental signals, so the observed cases are excluded from the false-positive counts.
+The observed comparison uses 120 s photometry for TIC 172370679, sector 15, and TIC 260128333, sectors 4–5. It also uses 20 s photometry for TIC 350618622, sectors 27–28, and TIC 464646604, sectors 103–104. Each was run without an injection and with the same three injections used in the simulations. All four targets use one injection draw (seed 0): the same period, and the same epoch offset from each light curve's first cadence. The original SPOC light curves were quality-masked and normalized per sector. They can contain unrelated astrophysical or instrumental signals, so the observed cases are excluded from the false-positive counts.
 
 On the two stitched 20 s targets, joint GP recovered all six injections and biweight recovered one. Neither model recovered the six injections on the two 120 s targets. These four targets are a small check of the production data path.
 
 ## Reproduce
 
-[Per-run results](data/search-model-benchmark.csv) include the main matrix, the observed runs, the iterative checks, the full-grid checks, and the fresh-cache pilot.
+[Per-run results](data/search-model-benchmark.csv) include the main matrix, the observed runs, the iterative checks, the full-grid checks, and the fresh-cache pilot. The `dataset` column says which run each row came from, and `signal` is `none` for the no-injection controls.
 
-Run from the repo root after installing the package.
+Run from the repo root after installing the package. Each command writes one dataset; concatenate the files, keeping the first header, to rebuild the CSV.
 
 ```sh
-OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 python -m scripts.benchmark_search_models results.csv
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+run="python -m scripts.benchmark_search_models"
+
+# Main matrix (192 rows).
+$run synthetic.csv --dataset synthetic
+
+# Iterative extra-candidate check (24 rows).
+$run iterative.csv --dataset iterative --cadences 120 --signals strong --iterative-control
+
+# Full-period-grid spot checks (8 rows).
+$run full-quiet.csv --dataset full-range --full-period-range --replicates 1 \
+    --cadences 120 --sectors 1 --activity quiet --signals none short
+$run full-active.csv --dataset full-range --full-period-range --replicates 1 \
+    --cadences 20 --sectors 2 --activity active --signals none short
+
+# First-call pilot with an empty Numba cache (4 rows).
+NUMBA_CACHE_DIR="$(mktemp -d)" $run cold.csv --dataset cold-pilot --replicates 1 \
+    --cadences 120 --sectors 1 --activity quiet --signals none shallow
+
+# SPOC light curves (32 rows): one --fits per target, sectors comma-separated.
+$run observed.csv --dataset observed --replicates 0 \
+    --fits tic172370679_s15.fits \
+    --fits tic260128333_s04.fits,tic260128333_s05.fits \
+    --fits tic350618622_s27.fits,tic350618622_s28.fits \
+    --fits tic464646604_s103.fits,tic464646604_s104.fits
 ```
 
-Use `--full-period-range` for the default period grid and `--signals strong --iterative-control` to run the extra-candidate check. Use `--replicates 0 --fits path.fits` for a SPOC-only run. Pass comma-separated files from the same target to stitch sectors and repeat `--fits` for additional targets. On a CUDA host with the GPU extra installed, the biweight arm uses Quicklook's normal GTLS dispatch and logs fallback to CPU if it occurs.
+The `--fits` names stand for the SPOC light-curve files of those targets and sectors (20 s for TIC 350618622 and TIC 464646604, 120 s otherwise). The main matrix used one process per configuration, each pinned to its own CPU; the commands above run each dataset in a single process, so warm timings can differ. On a CUDA host with the GPU extra installed, the biweight arm uses Quicklook's normal GTLS dispatch and logs fallback to CPU if it occurs.
