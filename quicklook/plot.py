@@ -113,7 +113,7 @@ def _unmasked_native(col):
     dtype = col.dtype
     if dtype.isnative and not has_mask and not isinstance(col, np.ma.MaskedArray):
         return col
-    if has_mask and not np.issubdtype(dtype, np.floating):
+    if has_mask and not np.issubdtype(dtype, np.inexact):
         dtype = np.dtype(np.float64)
     dtype = dtype.newbyteorder("=")
     unit = getattr(col, "unit", None)

@@ -60,6 +60,23 @@ def test_binning_big_endian_columns_does_not_fail_on_read_only_output():
         plt.close(fig)
 
 
+def test_binning_masked_complex_column_preserves_imaginary_values():
+    lc = lk.LightCurve(
+        time=3000.0 + np.array([0.0, 1.0, 3.2, 4.2]) / 1440,
+        flux=np.ones(4),
+    ).fold(period=PERIOD, epoch_time=3000.0)
+    lc["complex_extra"] = MaskedColumn(
+        np.array([1 + 2j, 3 + 4j, 5 + 6j, 7 + 8j], dtype=">c8"),
+        mask=[False, True, False, False],
+    )
+
+    stripped = _strip_for_bin(lc)
+    assert stripped["complex_extra"].dtype == np.dtype(np.complex64)
+    assert np.isnan(stripped["complex_extra"][1])
+    binned = stripped.bin(time_bin_size=3 * u.minute)
+    np.testing.assert_allclose(binned["complex_extra"], [1 + 2j, 6 + 7j])
+
+
 @pytest.mark.parametrize("col", ["time", "flux", "flux_err"])
 def test_strip_for_bin_keeps_core_columns(col):
     assert col in _strip_for_bin(_big_endian_lc().copy()).colnames
