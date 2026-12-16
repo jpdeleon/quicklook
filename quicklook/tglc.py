@@ -26,6 +26,7 @@ SOFTWARE.
 """
 
 import json
+import re
 import sys
 import numpy as np
 import pickle
@@ -548,7 +549,7 @@ class Source(object):
         cadence=None,
     ):
         """
-        Source object that includes all data from TESS and Gaia DR2
+        Source object that includes all data from TESS and Gaia DR3
         :param x: int, required
         starting horizontal pixel coordinate
         :param y: int, required
@@ -925,6 +926,19 @@ def ffi_cut(
     return source
 
 
+PRIMARY_MISSION_LAST_SECTOR = 26
+FIRST_EXTENSION_LAST_SECTOR = 55
+
+
+def _ffi_exposure(sector):
+    """FFI cadence in seconds: 30 min, then 10 min, then 200 s from sector 56."""
+    if sector <= PRIMARY_MISSION_LAST_SECTOR:
+        return 1800
+    if sector <= FIRST_EXTENSION_LAST_SECTOR:
+        return 600
+    return 200
+
+
 def lc_output(
     source,
     local_directory="",
@@ -1067,12 +1081,12 @@ def lc_output(
             fits.Card(
                 "RA_OBJ",
                 source.gaia[index]["ra"],
-                "[deg] right ascension, J2000",
+                "[deg] right ascension, Gaia epoch J2016",
             ),
             fits.Card(
                 "DEC_OBJ",
                 source.gaia[index]["dec"],
-                "[deg] declination, J2000",
+                "[deg] declination, Gaia epoch J2016",
             ),
             fits.Card(
                 "TESSMAG",
@@ -1109,12 +1123,7 @@ def lc_output(
     if not finite_time.size:
         raise ValueError("Cannot export a TGLC light curve without finite times.")
     t_start, t_stop = finite_time.min(), finite_time.max()
-    if source.sector < 27:  # primary
-        exposure_time = 1800
-    elif source.sector < 56:  # first extended
-        exposure_time = 600
-    else:  # second extended
-        exposure_time = 200
+    exposure_time = _ffi_exposure(source.sector)
     c1 = fits.Column(name="time", array=np.array(time), format="D")
     c2 = fits.Column(name="psf_flux", array=np.array(psf_lc), format="E")  # psf factor
     # c3 = fits.Column(name='psf_flux_err',
@@ -1165,11 +1174,11 @@ def lc_output(
         end=True,
     )
     table_hdu.header.append(
-        ("RA_OBJ", source.gaia[index]["ra"], "[deg] right ascension, J2000"),
+        ("RA_OBJ", source.gaia[index]["ra"], "[deg] right ascension, Gaia epoch J2016"),
         end=True,
     )
     table_hdu.header.append(
-        ("DEC_OBJ", source.gaia[index]["dec"], "[deg] declination, J2000"),
+        ("DEC_OBJ", source.gaia[index]["dec"], "[deg] declination, Gaia epoch J2016"),
         end=True,
     )
     table_hdu.header.append(
@@ -1260,11 +1269,16 @@ def build_pixel_mask(
     if saturation_limit is not None:
         if not np.isfinite(saturation_limit) or saturation_limit <= 0:
             raise ValueError("saturation_limit must be positive and finite, or None")
-        saturated = np.isfinite(flux) & (flux >= saturation_limit)
-        if saturation_dilation:
-            saturated = binary_dilation(saturated, iterations=int(saturation_dilation))
-        mask |= saturated
+        mask |= _dilated_saturation(flux, saturation_limit, saturation_dilation)
     return mask
+
+
+def _dilated_saturation(flux, saturation_limit, saturation_dilation):
+    """Pixels at or above ``saturation_limit`` (e-/s), dilated by whole pixels."""
+    saturated = np.isfinite(flux) & (flux >= saturation_limit)
+    if saturation_dilation:
+        saturated = binary_dilation(saturated, iterations=int(saturation_dilation))
+    return saturated
 
 
 def _source_pixel_mask(source, time, saturation_limit, saturation_dilation, extra_pixel_mask=None):
@@ -1909,7 +1923,8 @@ def _get_epsf(
     fingerprint = None
     if cache_dir is not None:
         fingerprint = epsf_fingerprint(source, A, config)
-        cache_path = Path(cache_dir) / f"epsf_{target}_s{source.sector}_{fingerprint[:16]}.npz"
+        prefix = f"epsf_{target}_s{source.sector}_size{source.size}"
+        cache_path = Path(cache_dir) / f"{prefix}_{fingerprint[:16]}.npz"
         cached = load_epsf_cache(cache_path, fingerprint, (len(source.time), A.shape[1]))
         if cached is not None:
             if not no_progress_bar:
@@ -1932,7 +1947,25 @@ def _get_epsf(
             save_epsf_cache(cache_path, e_psf, fingerprint, config)
         except OSError as exc:
             logger.warning(f"Could not cache ePSF ({exc}).")
+        else:
+            prune_epsf_cache(cache_path.parent, prefix, keep=cache_path)
     return e_psf, fingerprint
+
+
+def prune_epsf_cache(directory, prefix, keep):
+    """Remove other fits of one target, sector and cutout size, and its legacy file.
+
+    Each fingerprint gets its own file, so without pruning every change of input
+    or settings would leave the previous fit behind. Only exact
+    ``<prefix>_<16 hex>.npz`` names and the pre-0.8.1 ``<prefix>.npy`` are removed.
+    """
+    stale = re.compile(re.escape(prefix) + r"(_[0-9a-f]{16}\.npz|\.npy)")
+    for path in Path(directory).iterdir():
+        if path != keep and stale.fullmatch(path.name):
+            try:
+                path.unlink()
+            except OSError as exc:
+                logger.warning(f"Could not remove stale ePSF cache {path} ({exc}).")
 
 
 def _fit_config(psf_size, factor, edge_compression, power, saturation_limit, saturation_dilation):
@@ -2022,6 +2055,25 @@ def _mad_scatter(flux):
     return 1.4826 * np.median(np.abs(finite - np.median(finite))) if finite.size else np.nan
 
 
+def _aperture_pixel_state(source, x, y, saturation_limit, saturation_dilation):
+    """Per cadence: (any excluded pixel, any saturated pixel) in the 3x3 aperture.
+
+    ``SATURATED`` describes the aperture that the aperture flux is summed over,
+    not a wider box: a saturated neighbour outside it leaves both products usable.
+    """
+    box = (slice(max(0, y - 1), y + 2), slice(max(0, x - 1), x + 2))
+    ntime = len(source.flux)
+    masked = np.zeros(ntime, dtype=bool)
+    saturated = np.zeros(ntime, dtype=bool)
+    for j, frame in enumerate(source.flux):
+        mask = _source_pixel_mask(source, j, saturation_limit, saturation_dilation)
+        masked[j] = mask[box].any()
+        if saturation_limit is not None:
+            hot = _dilated_saturation(frame, saturation_limit, saturation_dilation)
+            saturated[j] = hot[box].any()
+    return masked, saturated
+
+
 def _extract_target(
     A,
     source,
@@ -2060,17 +2112,10 @@ def _extract_target(
         aperture[:, max(0, star_y - 1) : star_y + 2, max(0, star_x - 1) : star_x + 2],
         axis=(1, 2),
     )
+    masked, saturated = _aperture_pixel_state(source, x, y, saturation_limit, saturation_dilation)
+    aper[masked] = np.nan
     flags = flags.copy()
-    for j, frame in enumerate(source.flux):
-        mask = _source_pixel_mask(source, j, saturation_limit, saturation_dilation)
-        if mask[max(0, y - 1) : y + 2, max(0, x - 1) : x + 2].any():
-            aper[j] = np.nan
-        if saturation_limit is not None:
-            saturated = frame >= saturation_limit
-            if saturation_dilation:
-                saturated = binary_dilation(saturated, iterations=int(saturation_dilation))
-            if saturated[max(0, y - 2) : y + 3, max(0, x - 2) : x + 3].any():
-                flags[j] |= SATURATED
+    flags[saturated] |= SATURATED
 
     raw_aper, raw_psf = aper.copy(), psf.copy()
     offsets, aper, psf, cal_aper, cal_psf = bg_mod(
@@ -2383,12 +2428,15 @@ def tglc_quality_mask(lc, quality_bitmask="default"):
     flags = np.asarray(lc["tglc_flags"], dtype=np.int32)
     # A cadence can have usable aperture photometry when the PSF fit is missing,
     # and vice versa. Quicklook may switch flux products before applying this mask.
+    # The PSF fit already excludes saturated pixels, so a saturated aperture does
+    # not invalidate PSF photometry (bright stars such as pi Men keep their PSF
+    # light curve).
     if lc.meta.get("PROCVER") == PROCESSING_VERSION:
         flux_origin = lc.meta.get("FLUX_ORIGIN")
         if flux_origin == "cal_aper_flux":
             flags = flags & ~PSF_INVALID
         elif flux_origin == "cal_psf_flux":
-            flags = flags & ~APERTURE_INVALID
+            flags = flags & ~(APERTURE_INVALID | SATURATED)
     return good & (flags == 0)
 
 
@@ -2642,7 +2690,7 @@ def get_tglc_lc(
         config,
     )
     cal_aper_lc, cal_psf_lc = result.cal_aperture_flux, result.cal_psf_flux
-    exposure_time = 1800 if source.sector < 27 else 600 if source.sector < 56 else 200
+    exposure_time = _ffi_exposure(source.sector)
 
     # 8. Choose between aperture and PSF photometry
     contamination = result.contamination

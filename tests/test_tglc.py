@@ -216,6 +216,103 @@ def test_tglc_quality_mask_combines_tess_bitmask_and_tglc_flag(bitmask, expected
     assert tglc_quality_mask(_flagged_lc(), bitmask).tolist() == expected
 
 
+@pytest.mark.parametrize(
+    "origin, expected",
+    [
+        # The PSF fit already excludes saturated pixels, so a saturated core does
+        # not invalidate PSF photometry; it does invalidate the 3x3 aperture.
+        ("cal_psf_flux", [True, True, False, True]),
+        ("cal_aper_flux", [True, False, True, False]),
+        (None, [True, False, False, False]),
+    ],
+)
+def test_tglc_quality_mask_saturation_depends_on_flux_product(origin, expected):
+    from quicklook.tglc import (
+        APERTURE_INVALID,
+        PROCESSING_VERSION,
+        PSF_INVALID,
+        SATURATED,
+        tglc_quality_mask,
+    )
+
+    lc = lk.LightCurve(time=np.arange(4.0), flux=np.ones(4))
+    lc["tess_flags"] = np.zeros(4, dtype=np.int32)
+    lc["tglc_flags"] = np.array(
+        [0, SATURATED | APERTURE_INVALID, PSF_INVALID, SATURATED], dtype=np.int32
+    )
+    lc.meta["PROCVER"] = PROCESSING_VERSION
+    if origin is not None:
+        lc.meta["FLUX_ORIGIN"] = origin
+    assert tglc_quality_mask(lc).tolist() == expected
+
+
+def test_saturated_neighbour_outside_aperture_is_not_flagged(tglc_inputs, monkeypatch):
+    source = _cached_source(tglc_inputs)
+    n = len(source.time)
+    source.time = 1350 + np.arange(n) / 48
+    source.gaia = Table(
+        {
+            "designation": ["Gaia DR3 123"],
+            "tess_mag": [10.0],
+            "tess_flux_ratio": [1.0],
+            "phot_g_mean_mag": [10.0],
+            "phot_bp_mean_mag": [10.1],
+            "phot_rp_mean_mag": [9.9],
+            "ra": [1.0],
+            "dec": [2.0],
+            "sector_1_x": [25.0],
+            "sector_1_y": [25.0],
+        }
+    )
+    source.tic = Table({"TIC": [261136679], "dr3_source_id": [123]})
+    source.flux = np.full((n, source.size, source.size), 50.0)
+    source.flux[:, 25, 25] += 1000 * (1 + 0.01 * np.arange(n))
+    # Two pixels from the target with no dilation: outside the 3x3 aperture.
+    source.flux[1, 25, 27] = 90000
+    gy, gx = np.indices((23, 23)) - 11
+    psf = 1000 * np.exp(-(gx**2 + gy**2) / 8)
+    parameters = np.tile(np.r_[psf.ravel(), 0.0, 0.0, 50.0], (n, 1))
+    monkeypatch.setattr(tglc, "Source_cut", lambda *args, **kwargs: source)
+    monkeypatch.setattr(tglc, "_fit_epsf_series", lambda *args, **kwargs: parameters)
+
+    lc = get_tglc_lc(
+        **tglc_inputs, prior=None, use_cache=False, saturation_dilation=0, photometry="aperture"
+    )
+    assert not np.any(lc["tglc_flags"] & tglc.SATURATED)
+
+
+def test_epsf_cache_prunes_stale_fits_for_same_target(tglc_inputs, tmp_path, stub_pipeline):
+    source = _cached_source(tglc_inputs)
+    _write_cache(tmp_path, tglc_inputs, source)
+    epsf_dir = tmp_path / "epsf"
+    epsf_dir.mkdir()
+    legacy = epsf_dir / "epsf_TIC261136679_s1_size50.npy"
+    np.save(legacy, np.zeros((4, 7)))
+    other_target = epsf_dir / "epsf_TIC2611366790_s1_size50_0123456789abcdef.npz"
+    other_target.write_bytes(b"")
+
+    with pytest.raises(RuntimeError, match="stub-after-epsf"):
+        get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
+    first = sorted(epsf_dir.glob("epsf_TIC261136679_s1_size50_*.npz"))
+    assert len(first) == 1
+
+    source.flux[0, 0, 0] += 1
+    _write_cache(tmp_path, tglc_inputs, source)
+    with pytest.raises(RuntimeError, match="stub-after-epsf"):
+        get_tglc_lc(**tglc_inputs, cache_dir=tmp_path)
+    second = sorted(epsf_dir.glob("epsf_TIC261136679_s1_size50_*.npz"))
+    assert len(second) == 1 and second != first
+    assert not legacy.exists()
+    assert other_target.exists()
+
+
+@pytest.mark.parametrize(
+    "sector, expected", [(1, 1800), (26, 1800), (27, 600), (55, 600), (56, 200)]
+)
+def test_ffi_exposure_by_sector(sector, expected):
+    assert tglc._ffi_exposure(sector) == expected
+
+
 def test_tglc_quality_mask_without_flag_columns_keeps_everything():
     from quicklook.tglc import tglc_quality_mask
 

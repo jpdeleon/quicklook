@@ -297,6 +297,16 @@ def test_require_usable_flux_rejects_degenerate_extraction(flux):
 
 
 @pytest.mark.unit
+def test_require_good_cadences_rejects_fully_masked_extraction():
+    # pi Men s1: every cadence flagged, so the masked light curve would be empty.
+    from quicklook.tql import _require_good_cadences
+
+    with pytest.raises(ValueError, match="quality-bitmask none"):
+        _require_good_cadences(np.zeros(5, dtype=bool), sector=1, quality_bitmask="default")
+    _require_good_cadences(np.array([False, True]), sector=1, quality_bitmask="default")
+
+
+@pytest.mark.unit
 def test_require_usable_flux_accepts_varying_flux():
     from quicklook.tql import _require_usable_flux
 
