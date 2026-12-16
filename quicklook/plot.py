@@ -12,6 +12,7 @@ from astropy.coordinates import SkyCoord
 from astropy.visualization import ZScaleInterval
 from astropy.utils.data import download_file
 import astropy.units as u
+from astropy.table import Column
 
 # from astroplan.plots import plot_finder_image
 from quicklook.gaia_field import query_field
@@ -92,7 +93,36 @@ def _strip_for_bin(lc):
             drop.append(col)
     if drop:
         lc.remove_columns(drop)
+    for col in lc.colnames:
+        if col != "time":
+            lc[col] = _unmasked_native(lc[col])
     return lc
+
+
+def _unmasked_native(col):
+    """Return ``col`` as an unmasked, native-byte-order numeric column.
+
+    FITS columns arrive big-endian and, for QLP, masked (e.g. det_flux_err).
+    When every value in a bin is masked, nanmean yields the read-only
+    ``np.ma.masked`` constant and then divides into it in place, raising
+    "output array is read-only". Masked entries become NaN, which nanmean
+    already skips.
+    """
+    mask = np.ma.getmask(col)
+    has_mask = mask is not np.ma.nomask and np.any(mask)
+    dtype = col.dtype
+    if dtype.isnative and not has_mask and not isinstance(col, np.ma.MaskedArray):
+        return col
+    if has_mask and not np.issubdtype(dtype, np.floating):
+        dtype = np.dtype(np.float64)
+    dtype = dtype.newbyteorder("=")
+    unit = getattr(col, "unit", None)
+    data = np.ma.getdata(getattr(col, "value", col)).astype(dtype)
+    if has_mask:
+        data = np.where(np.asarray(mask), np.nan, data)
+    if isinstance(col, u.Quantity):
+        return u.Quantity(data, unit, copy=False)
+    return Column(data, unit=unit)
 
 
 def _validate_phase_xlim_delta(phase_xlim):
