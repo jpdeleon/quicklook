@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -5718,7 +5718,7 @@ wheels = [
 
 [[package]]
 name = "wotan"
-version = "1.10"
+version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numba" },
@@ -5727,9 +5727,9 @@ dependencies = [
     { name = "scipy", version = "1.15.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0f/21/7fe357a0cfcebe89fd6698a6ca848be7b2ca3f21f99de96c0c85b2de6cf0/wotan-1.10.tar.gz", hash = "sha256:1c850a138d4bdeae74d677472471d3b745852616dc9032754f2d940a5f2e9723", size = 28426, upload-time = "2021-09-24T07:13:01.012Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c0/e1/4e8d398976146e2e9f2457d9c79665317a50538634c054b199dc0a857ffb/wotan-2.1.1.tar.gz", hash = "sha256:be071b00fad529fe0993b115795b9a22c9f0103d2070aef5412799827d2ce9b0", size = 71805, upload-time = "2026-11-18T19:55:05.874Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/ad/4b3c4a2d3216bc4e54422dc49fd96cfd2bcb0dc6c9ea6dc98667976ea882/wotan-1.10-py3-none-any.whl", hash = "sha256:a256aafd01d0980920986e5af00a8d90c8004cba71037b63beaef925fc777d1d", size = 30311, upload-time = "2021-09-24T07:12:59.215Z" },
+    { url = "https://files.pythonhosted.org/packages/79/3b/0af7675a12bbdbb62c2adc733e27bc96309d09a16d19167d66d7356ac8a0/wotan-2.1.1-py3-none-any.whl", hash = "sha256:7a8204bcc09173f7e2946a4a441b6dd3037c556d172e98928db3743021dcc67e", size = 42384, upload-time = "2026-11-18T19:55:04.642Z" },
 ]
 
 [[package]]
