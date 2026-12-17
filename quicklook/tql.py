@@ -368,6 +368,20 @@ def _require_usable_flux(lc):
         )
 
 
+def _require_good_cadences(good, sector, quality_bitmask):
+    """Raise a clear error when the quality mask would leave no cadences.
+
+    Without this an all-flagged extraction becomes an empty light curve and
+    fails later in flattening or TLS with an unrelated error.
+    """
+    if not np.any(good):
+        raise ValueError(
+            f"Every local TGLC cadence in sector {sector} is flagged "
+            f"(quality_bitmask={quality_bitmask!r} plus TGLC flags). Pass "
+            "--quality-bitmask none to keep them, or try another sector or pipeline."
+        )
+
+
 WOTAN_EDGE_CUTOFF = 0.1  # days trimmed from each segment edge by default (Wotan)
 
 
@@ -1363,6 +1377,7 @@ class TessQuickLook(SingleEventMixin, TTVMixin, TdvMixin, EphemRefineMixin, Fold
         lc = _aperture_if_flux_all_nan(lc)
         _require_usable_flux(lc)
         good = tglc_quality_mask(lc, self.quality_bitmask)
+        _require_good_cadences(good, lc.sector, self.quality_bitmask)
         if not good.all():
             logger.info(
                 f"Masked {int((~good).sum())}/{len(lc)} TGLC cadences "
