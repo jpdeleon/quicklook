@@ -4,7 +4,7 @@ Benchmark for [Quicklook issue #123](https://github.com/jpdeleon/quicklook/issue
 
 ## Recommendation
 
-Keep biweight as the default for single-target, batch, and fan-out runs for now. Joint GP is promising for active stars and was faster after warm-up on this CPU, including on stitched fast-cadence data. Before promoting it, measure both paths on a CUDA host and calibrate detection and iterative-search thresholds on a larger set of observed light curves.
+Keep biweight as the default for single-target, batch, and fan-out runs for now. Joint GP is promising for active stars and was faster after warm-up on this CPU, including on stitched fast-cadence data. Before promoting it, measure both paths on a CUDA host and calibrate detection and iterative-search thresholds on a larger set of observed light curves. The [observed-data follow-up](observed-search-calibration.md) measures primary recovery and calibrates the iterative SDE cutoff on independent TESS targets.
 
 ## Method
 

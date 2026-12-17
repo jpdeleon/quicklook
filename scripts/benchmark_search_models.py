@@ -68,7 +68,8 @@ def spoc_curve(paths):
     return raw, cadence, len(paths), source, "unclassified", 0
 
 
-def run_search(raw, mode, args, iterative_control):
+def prepare_search(raw, mode, args):
+    """Configure the production search for already prepared benchmark photometry."""
     ql = TessQuickLook.__new__(TessQuickLook)
     ql.raw_lc = raw
     ql.verbose = False
@@ -89,6 +90,11 @@ def run_search(raw, mode, args, iterative_control):
     ql.Porb_min = DEFAULT_PERIOD_MIN if args.full_period_range else args.period_min
     ql.Porb_max = ceiling if args.full_period_range else args.period_max
     ql.Prot_search_limits = (DEFAULT_PERIOD_MIN, ceiling)
+    return ql
+
+
+def run_search(raw, mode, args, iterative_control):
+    ql = prepare_search(raw, mode, args)
     start = perf_counter()
     if mode == "biweight":
         ql.flat_lc, _ = ql.flatten_raw_lc()
