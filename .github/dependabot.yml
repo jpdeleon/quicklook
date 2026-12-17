@@ -1,0 +1,31 @@
+# Dependabot version updates. Security updates are switched on in the repo
+# settings and use the same ecosystems below.
+#
+# Commit prefixes use "chore", which release-please leaves out of releases, so
+# a dependency bump does not cut a new version on its own.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+    groups:
+      # One PR a week for minor and patch bumps; majors stay separate so a
+      # breaking change (numpy, astropy, lightkurve, ...) is reviewed alone.
+      python-minor-patch:
+        update-types: ["minor", "patch"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "chore(ci)"
+    groups:
+      github-actions:
+        patterns: ["*"]

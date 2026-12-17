@@ -256,7 +256,11 @@ locally via effective-PSF (ePSF) photometry. Locally extracted light curves carr
 `tess_flags` / `tglc_flags` columns as the MAST HLSP, and quicklook drops
 flagged cadences using `--quality-bitmask` plus TGLC's background-outlier flag
 (which catches scattered-light ramps that carry no TESS flag); pass
-`--quality-bitmask none` to keep every cadence. MAST TGLC HLSP files get the
+`--quality-bitmask none` to keep every cadence. Locally, flags apply to the
+flux product in use: a saturated 3x3 aperture removes aperture cadences, but
+PSF photometry of a bright star stays, since the PSF fit already excludes
+saturated pixels. If every cadence is flagged, quicklook stops with an error
+instead of an empty light curve. MAST TGLC HLSP files get the
 same treatment: they are downloaded unmasked and quicklook applies the bitmask
 itself, so `--quality-bitmask hardest` works despite lightkurve's int16
 overflow in its TGLC reader (see `LIGHTKURVE_TGLC_BUG_REPORT.txt`).
