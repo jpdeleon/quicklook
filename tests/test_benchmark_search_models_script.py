@@ -63,3 +63,30 @@ def test_tiny_run_writes_labelled_rows_for_both_modes(bench, tmp_path, monkeypat
     assert sorted(rows["mode"]) == ["biweight", "biweight", "gp-joint", "gp-joint"]
     strong = rows[rows["signal"] == "strong"]
     assert strong["recovered"].all()
+
+
+def _quicklook_warnings_reach_sinks():
+    # loguru filters by the caller's module name, so emit as a quicklook module.
+    from loguru import logger
+
+    seen = []
+    sink = logger.add(seen.append, level="WARNING", format="{message}")
+    try:
+        exec("logger.warning('probe')", {"__name__": "quicklook.probe", "logger": logger})
+    finally:
+        logger.remove(sink)
+    return bool(seen)
+
+
+def test_main_leaves_quicklook_logging_enabled(bench, tmp_path, monkeypatch):
+    # Later tests in the same worker capture quicklook warnings; main() must not
+    # silence them when it runs in-process on a host without GTLS.
+    monkeypatch.setattr(bench, "_get_gpu_tls", lambda: None)
+    monkeypatch.setattr(bench, "simulated_curve", lambda *args: None)
+    monkeypatch.setattr(bench, "measure", lambda *args: [])
+    argv = ["benchmark_search_models.py", str(tmp_path / "rows.csv"), "--replicates", "1"]
+    monkeypatch.setattr(sys, "argv", argv)
+
+    bench.main()
+
+    assert _quicklook_warnings_reach_sinks()

@@ -185,10 +185,6 @@ def main():
     parser.add_argument("--fits", action="append", default=[])
     args = parser.parse_args()
     gpu = _get_gpu_tls() is not None
-    # On a CUDA host keep Quicklook's logs, so a GTLS -> CPU fallback is visible
-    # next to the timings it would distort; on CPU hosts they are just noise.
-    if not gpu:
-        logger.disable("quicklook")
     print(f"GTLS available: {gpu}", flush=True)
 
     simulated = (
@@ -218,4 +214,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # On a CUDA host keep Quicklook's logs, so a GTLS -> CPU fallback is visible
+    # next to the timings it would distort; on CPU hosts they are just noise.
+    # Done here, not in main(), so an in-process call (tests) keeps its logging.
+    if _get_gpu_tls() is None:
+        logger.disable("quicklook")
     main()
