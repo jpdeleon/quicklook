@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.1.0](https://github.com/jpdeleon/quicklook/compare/v2.0.0...v2.1.0) (2026-12-18)
+
+
+### Features
+
+* overlay fitted observation apertures and resolve Gaia DR4 neighbors ([e419f61](https://github.com/jpdeleon/quicklook/commit/e419f610b703febaca2747d969f93452450858b2))
+
+
+### Bug Fixes
+
+* anchor aperture legend and draw one marker per entry ([150e1ab](https://github.com/jpdeleon/quicklook/commit/150e1ab4e808b9eb502a2ea1a9f55c86910dc404))
+* bin even/odd transits when QLP columns are masked ([59347da](https://github.com/jpdeleon/quicklook/commit/59347da3c0e340857d1f865746125ffba3badf45))
+* bin even/odd transits when QLP columns are masked ([6bb3c3f](https://github.com/jpdeleon/quicklook/commit/6bb3c3f1e963bad3eca3b9ded86e671f8d13c722))
+* preserve masked complex values when binning ([d02faf8](https://github.com/jpdeleon/quicklook/commit/d02faf8aa7b03bbea4b2a6198a79013fd2dba0c1))
+* **tglc:** keep PSF photometry of saturated targets ([0facacb](https://github.com/jpdeleon/quicklook/commit/0facacb0cd03c032b748055cb8efae791423bea2))
+* **tglc:** port upstream 0.8.1 extraction ([c4274c9](https://github.com/jpdeleon/quicklook/commit/c4274c952b23b8ba037a6884db8700e96f452d9f))
+* **tglc:** port upstream 0.8.1 extraction ([0ee69ae](https://github.com/jpdeleon/quicklook/commit/0ee69aea0c600351998dac5277c29c24f7d2d46c))
+
 ## [2.0.0](https://github.com/jpdeleon/quicklook/compare/v1.16.0...v2.0.0) (2026-12-11)
 
 
